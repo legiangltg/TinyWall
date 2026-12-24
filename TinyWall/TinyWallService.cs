@@ -172,15 +172,47 @@ namespace pylorak.TinyWall
 
             if (!FirewallModeBlockAllOrDisabled)
             {
-                // Do we want to block known malware ports?
-                if (ActiveConfig.Service.Blocklists.EnableBlocklists && ActiveConfig.Service.Blocklists.EnablePortBlocklist)
+                // Do we want to block known malware ports & custom blocklists?
+                if (ActiveConfig.Service.Blocklists.EnableBlocklists)
                 {
-                    var exceptions = new List<FirewallExceptionV3>();
-                    exceptions.AddRange(CollectExceptionsForAppByName("Malware Ports"));
-                    foreach (var ex in exceptions)
+                    if (ActiveConfig.Service.Blocklists.EnablePortBlocklist)
                     {
-                        ex.RegenerateId();
-                        GetRulesForException(FilterGroup.Blocklist, ex, rules, (ulong)FilterWeights.DefaultPermit, (ulong)FilterWeights.Blocklist);
+                        var exceptions = new List<FirewallExceptionV3>();
+                        exceptions.AddRange(CollectExceptionsForAppByName("Malware Ports"));
+                        foreach (var ex in exceptions)
+                        {
+                            ex.RegenerateId();
+                            GetRulesForException(FilterGroup.Blocklist, ex, rules, (ulong)FilterWeights.DefaultPermit, (ulong)FilterWeights.Blocklist);
+                        }
+                    }
+
+                    if (LanIpRule.TryNormalizePorts(ActiveConfig.Service.Blocklists.CustomBlockedPorts, out string customPorts) && !string.IsNullOrEmpty(customPorts))
+                    {
+                        var blOutId = Guid.NewGuid();
+                        var outDef = new RuleDef(blOutId, FilterGroup.Blocklist, "Custom blocked outbound ports", GlobalSubject.Instance, RuleAction.Block, RuleDirection.Out, Protocol.TcpUdp, (ulong)FilterWeights.Blocklist)
+                        {
+                            RemotePorts = customPorts
+                        };
+                        rules.Add(outDef);
+
+                        var blInId = Guid.NewGuid();
+                        var inDef = new RuleDef(blInId, FilterGroup.Blocklist, "Custom blocked inbound ports", GlobalSubject.Instance, RuleAction.Block, RuleDirection.In, Protocol.TcpUdp, (ulong)FilterWeights.Blocklist)
+                        {
+                            LocalPorts = customPorts
+                        };
+                        rules.Add(inDef);
+                    }
+
+                    if (LanIpRule.TryNormalizeAddress(ActiveConfig.Service.Blocklists.CustomBlockedIps, out string customIps) && !string.IsNullOrEmpty(customIps))
+                    {
+                        foreach (var ipToken in customIps.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            var ipDef = new RuleDef(Guid.NewGuid(), FilterGroup.Blocklist, $"Blocklist IP ({ipToken})", GlobalSubject.Instance, RuleAction.Block, RuleDirection.InOut, Protocol.Any, (ulong)FilterWeights.Blocklist)
+                            {
+                                RemoteAddresses = ipToken
+                            };
+                            rules.Add(ipDef);
+                        }
                     }
                 }
 
@@ -1298,11 +1330,14 @@ namespace pylorak.TinyWall
 
             try
             {
-                var hostsUpdate = update.GetModule(UpdateDescriptor.MODULE_NAME_HOSTS);
-                if (hostsUpdate is not null)
+                if (!ActiveConfig.Service.Blocklists.UserEditedHosts)
                 {
-                    if (!string.Equals(hostsUpdate.DownloadHash, HostsFileManager.GetCustomHostsHash(), StringComparison.OrdinalIgnoreCase))
-                        GetCompressedUpdate(hostsUpdate, HostsUpdateInstall);
+                    var hostsUpdate = update.GetModule(UpdateDescriptor.MODULE_NAME_HOSTS);
+                    if (hostsUpdate is not null)
+                    {
+                        if (!string.Equals(hostsUpdate.DownloadHash, HostsFileManager.GetCustomHostsHash(), StringComparison.OrdinalIgnoreCase))
+                            GetCompressedUpdate(hostsUpdate, HostsUpdateInstall);
+                    }
                 }
             }
             catch (Exception e) { Utils.LogException(e, Utils.LOG_ID_SERVICE); }
@@ -1469,6 +1504,21 @@ namespace pylorak.TinyWall
                     {
                         var args = (TwMessageSimple)req;
                         ConnectionHistoryStore.Clear();
+                        return args.CreateResponse();
+                    }
+                case MessageType.GET_CUSTOM_HOSTS:
+                    {
+                        var args = (TwMessageGetCustomHosts)req;
+                        string content = HostsFileManager.ReadCustomHosts();
+                        return args.CreateResponse(content, HostsFileManager.IsCustomHostsInstalled);
+                    }
+                case MessageType.SET_CUSTOM_HOSTS:
+                    {
+                        var args = (TwMessageSetCustomHosts)req;
+                        HostsFileManager.UpdateCustomHostsSelfCopy(args.Content);
+                        ActiveConfig.Service.Blocklists.UserEditedHosts = true;
+                        ActiveConfig.Service.Save(ConfigSavePath);
+                        ReapplySettings();
                         return args.CreateResponse();
                     }
                 case MessageType.IS_LOCKED:

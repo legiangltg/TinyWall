@@ -731,5 +731,21 @@ namespace pylorak.TinyWall
 
             return (a != null) && a.Equals(b, StringComparison.InvariantCultureIgnoreCase);
         }
+
+        internal static uint GetValidParentPid(uint pid, Dictionary<uint, pylorak.Windows.ProcessSnapshotEntry> procMap)
+        {
+            if ((pid == 0) || !procMap.TryGetValue(pid, out var child))
+                return 0;
+
+            uint ppid = child.ParentProcessId;
+            if ((ppid == 0) || (ppid == pid) || !procMap.TryGetValue(ppid, out var parent))
+                return 0;
+
+            // Guard against PID reuse when the real parent has exited
+            if ((parent.CreationTime != 0) && (child.CreationTime != 0) && (parent.CreationTime > child.CreationTime))
+                return 0;
+
+            return ppid;
+        }
     }
 }

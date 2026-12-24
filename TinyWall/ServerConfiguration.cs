@@ -28,6 +28,15 @@ namespace pylorak.TinyWall
 
         [DataMember(EmitDefaultValue = false)]
         public bool EnableHostsBlocklist = false;
+
+        [DataMember(EmitDefaultValue = false)]
+        public bool UserEditedHosts = false;
+
+        [DataMember(EmitDefaultValue = false)]
+        public string CustomBlockedPorts = string.Empty;
+
+        [DataMember(EmitDefaultValue = false)]
+        public string CustomBlockedIps = string.Empty;
     }
 
     [DataContract(Namespace = "TinyWall")]

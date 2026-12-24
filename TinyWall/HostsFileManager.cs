@@ -1,4 +1,4 @@
-﻿using pylorak.Utilities;
+using pylorak.Utilities;
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -82,6 +82,27 @@ namespace pylorak.TinyWall
                 else
                     FileLocker.Unlock(HOSTS_ACTIVE);
             }
+        }
+
+        public static string CustomHostsPath => HOSTS_CUSTOM;
+
+        public bool IsCustomHostsInstalled => IsCustomHostsAlreadyInstalled();
+
+        public string ReadCustomHosts()
+        {
+            if (!File.Exists(HOSTS_CUSTOM))
+                return string.Empty;
+
+            using var fs = new FileStream(HOSTS_CUSTOM, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var sr = new StreamReader(fs, System.Text.Encoding.UTF8, true);
+            return sr.ReadToEnd();
+        }
+
+        public void UpdateCustomHostsSelfCopy(string content)
+        {
+            byte[] bytes = new System.Text.UTF8Encoding(false).GetBytes(content ?? string.Empty);
+            using var ms = new MemoryStream(bytes, false);
+            UpdateCustomHostsSelfCopy(ms);
         }
 
         public void UpdateCustomHostsSelfCopy(Stream newHostsStream)

@@ -102,6 +102,30 @@ namespace pylorak.TinyWall
 
             TmpConfig = new ConfigContainer(service, controller);
             TmpConfig.Service.Normalize();
+
+            var btnEditBlocklists = new Button
+            {
+                Text = "Edit Blocklists...",
+                Size = new Size(135, 28),
+                UseVisualStyleBackColor = true
+            };
+            btnEditBlocklists.Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 52);
+            btnEditBlocklists.Click += (_, _) =>
+            {
+                TmpConfig.Service.Blocklists.EnableBlocklists = chkEnableBlocklists.Checked;
+                TmpConfig.Service.Blocklists.EnablePortBlocklist = chkBlockMalwarePorts.Checked;
+                TmpConfig.Service.Blocklists.EnableHostsBlocklist = chkHostsBlocklist.Checked;
+
+                using var bf = new BlocklistEditorForm(null, TmpConfig.Service.Blocklists);
+                if (bf.ShowDialog(this) == DialogResult.OK)
+                {
+                    chkEnableBlocklists.Checked = TmpConfig.Service.Blocklists.EnableBlocklists;
+                    chkBlockMalwarePorts.Checked = TmpConfig.Service.Blocklists.EnablePortBlocklist;
+                    chkHostsBlocklist.Checked = TmpConfig.Service.Blocklists.EnableHostsBlocklist;
+                    chkEnableBlocklists_CheckedChanged(this, EventArgs.Empty);
+                }
+            };
+            tabPage1.Controls.Add(btnEditBlocklists);
         }
 
         private void ListApplications_DragDrop(object sender, DragEventArgs e)

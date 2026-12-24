@@ -25,6 +25,8 @@ namespace pylorak.TinyWall
                 MessageType.ADD_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageAddConnectionHistory>(ref reader, SourceGenerationContext.Default.TwMessageAddConnectionHistory),
                 MessageType.DELETE_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageDeleteConnectionHistory>(ref reader, SourceGenerationContext.Default.TwMessageDeleteConnectionHistory),
                 MessageType.CLEAR_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageSimple>(ref reader, SourceGenerationContext.Default.TwMessageSimple),
+                MessageType.GET_CUSTOM_HOSTS => (TwMessage?)JsonSerializer.Deserialize<TwMessageGetCustomHosts>(ref reader, SourceGenerationContext.Default.TwMessageGetCustomHosts),
+                MessageType.SET_CUSTOM_HOSTS => (TwMessage?)JsonSerializer.Deserialize<TwMessageSetCustomHosts>(ref reader, SourceGenerationContext.Default.TwMessageSetCustomHosts),
                 MessageType.IS_LOCKED => (TwMessage?)JsonSerializer.Deserialize<TwMessageIsLocked>(ref reader, SourceGenerationContext.Default.TwMessageIsLocked),
                 MessageType.UNLOCK => (TwMessage?)JsonSerializer.Deserialize<TwMessageUnlock>(ref reader, SourceGenerationContext.Default.TwMessageUnlock),
                 MessageType.MODE_SWITCH => (TwMessage?)JsonSerializer.Deserialize<TwMessageModeSwitch>(ref reader, SourceGenerationContext.Default.TwMessageModeSwitch),
@@ -66,6 +68,10 @@ namespace pylorak.TinyWall
                     JsonSerializer.Serialize<TwMessageAddConnectionHistory>(writer, typedVal, SourceGenerationContext.Default.TwMessageAddConnectionHistory); break;
                 case TwMessageDeleteConnectionHistory typedVal:
                     JsonSerializer.Serialize<TwMessageDeleteConnectionHistory>(writer, typedVal, SourceGenerationContext.Default.TwMessageDeleteConnectionHistory); break;
+                case TwMessageGetCustomHosts typedVal:
+                    JsonSerializer.Serialize<TwMessageGetCustomHosts>(writer, typedVal, SourceGenerationContext.Default.TwMessageGetCustomHosts); break;
+                case TwMessageSetCustomHosts typedVal:
+                    JsonSerializer.Serialize<TwMessageSetCustomHosts>(writer, typedVal, SourceGenerationContext.Default.TwMessageSetCustomHosts); break;
                 case TwMessageIsLocked typedVal:
                     JsonSerializer.Serialize<TwMessageIsLocked>(writer, typedVal, SourceGenerationContext.Default.TwMessageIsLocked); break;
                 case TwMessageUnlock typedVal:
@@ -555,6 +561,58 @@ namespace pylorak.TinyWall
         public TwMessageDisplayPowerEvent CreateResponse(bool powerOn)
         {
             return new TwMessageDisplayPowerEvent(powerOn);
+        }
+    }
+
+    public record TwMessageGetCustomHosts : TwMessage
+    {
+        public string Content { get; }
+        public bool IsActive { get; }
+
+        [JsonConstructor]
+        public TwMessageGetCustomHosts(string content, bool isActive) :
+            base(MessageType.GET_CUSTOM_HOSTS)
+        {
+            Content = content;
+            IsActive = isActive;
+        }
+
+        public static TwMessageGetCustomHosts CreateRequest()
+        {
+            return new TwMessageGetCustomHosts(string.Empty, false);
+        }
+
+#pragma warning disable IDE0079 // Remove unnecessary suppression
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static")]
+#pragma warning restore IDE0079 // Remove unnecessary suppression
+        public TwMessageGetCustomHosts CreateResponse(string content, bool isActive)
+        {
+            return new TwMessageGetCustomHosts(content, isActive);
+        }
+    }
+
+    public record TwMessageSetCustomHosts : TwMessage
+    {
+        public string Content { get; }
+
+        [JsonConstructor]
+        public TwMessageSetCustomHosts(string content) :
+            base(MessageType.SET_CUSTOM_HOSTS)
+        {
+            Content = content;
+        }
+
+        public static TwMessageSetCustomHosts CreateRequest(string content)
+        {
+            return new TwMessageSetCustomHosts(content);
+        }
+
+#pragma warning disable IDE0079 // Remove unnecessary suppression
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static")]
+#pragma warning restore IDE0079 // Remove unnecessary suppression
+        public TwMessageSetCustomHosts CreateResponse()
+        {
+            return new TwMessageSetCustomHosts(string.Empty);
         }
     }
 }

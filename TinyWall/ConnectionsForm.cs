@@ -21,6 +21,8 @@ namespace pylorak.TinyWall
         private readonly Size IconSize = new((int)Math.Round(16 * Utils.DpiScalingFactor), (int)Math.Round(16 * Utils.DpiScalingFactor));
         private readonly DarkModeCS? DarkMode;
         private readonly WmPaintFilter? ListRepaintFilter;
+        private readonly CheckBox chkProcessTree;
+        private System.Collections.IComparer? SavedListSorter;
         private bool EnableListUpdate = false;
 
         internal ConnectionsForm(TinyWallController ctrl)
@@ -56,6 +58,19 @@ namespace pylorak.TinyWall
 
             this.MinimumSize = new Size(1060, 340);
 
+            var colNote = new ColumnHeader
+            {
+                Text = "Note",
+                Width = 180,
+                Tag = "colNote"
+            };
+            this.list.Columns.Add(colNote);
+            this.list.DoubleClick += (_, _) =>
+            {
+                if (list.SelectedItems.Count == 1)
+                    EditSelectedNotes();
+            };
+
             var mnuSchedule = new ToolStripMenuItem("Schedule Block / Unblock...", Resources.Icons.firewall.ToBitmap());
             mnuSchedule.Click += mnuSchedule_Click;
             int unblockIdx = contextMenuStrip1.Items.IndexOf(mnuUnblock);
@@ -65,8 +80,15 @@ namespace pylorak.TinyWall
             mnuConfigureLanIp.Click += mnuConfigureLanIp_Click;
             contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 2) : 2, mnuConfigureLanIp);
 
+            var mnuEditNote = new ToolStripMenuItem("Edit Note...", GlobalInstances.ModifyBtnIcon);
+            mnuEditNote.Click += (_, _) => EditSelectedNotes();
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 3) : 3, mnuEditNote);
+
             contextMenuStrip1.Opening += (_, _) =>
             {
+                bool anySel = (list.SelectedIndices.Count > 0);
+                mnuEditNote.Enabled = anySel;
+
                 bool singleSel = (list.SelectedIndices.Count == 1);
                 bool canSchedule = singleSel && !string.IsNullOrEmpty(((ProcessInfo)list.SelectedItems[0].Tag).Path);
                 mnuSchedule.Enabled = canSchedule;
@@ -123,6 +145,17 @@ namespace pylorak.TinyWall
             this.Controls.Add(btnLanManager);
             this.Controls.Add(btnSchedules);
             this.Controls.Add(btnHistory);
+
+            chkProcessTree = new CheckBox
+            {
+                Text = "Process Tree (Parent -> Child)",
+                Location = new Point(tableLayoutPanel1.Right + 16, tableLayoutPanel1.Top + 4),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            chkProcessTree.CheckedChanged += chkProcessTree_CheckedChanged;
+            this.Controls.Add(chkProcessTree);
         }
 
         private void btnClose_Click(object sender, EventArgs e)
@@ -245,6 +278,25 @@ namespace pylorak.TinyWall
             // Finished reading tables, continues with log processing
             var fwLog = pylorak.TinyWall.Controller.EndReadFwLog(fwLogRequest.Response);
 
+            // Collect process snapshot once when needed for blocked PID resolution or process tree
+            Dictionary<uint, ProcessSnapshotEntry>? procSnapshotMap = null;
+            List<ProcessSnapshotEntry>? procSnapshotList = null;
+            if (chkProcessTree.Checked || chkShowBlocked.Checked)
+            {
+                procSnapshotMap = new Dictionary<uint, ProcessSnapshotEntry>();
+                procSnapshotList = new List<ProcessSnapshotEntry>();
+                try
+                {
+                    foreach (var p in ProcessManager.CreateToolhelp32SnapshotExtended())
+                    {
+                        procSnapshotList.Add(p);
+                        if (!procSnapshotMap.ContainsKey(p.ProcessId))
+                            procSnapshotMap.Add(p.ProcessId, p);
+                    }
+                }
+                catch { }
+            }
+
             // Show log entries if requested by user
             if (chkShowBlocked.Checked)
             {
@@ -254,15 +306,18 @@ namespace pylorak.TinyWall
 
                 // Try to resolve PIDs heuristically
                 var ProcessPathInfoMap = new Dictionary<string, List<ProcessSnapshotEntry>>();
-                foreach (var p in ProcessManager.CreateToolhelp32SnapshotExtended())
+                if (procSnapshotList != null)
                 {
-                    if (string.IsNullOrEmpty(p.ImagePath))
-                        continue;
+                    foreach (var p in procSnapshotList)
+                    {
+                        if (string.IsNullOrEmpty(p.ImagePath))
+                            continue;
 
-                    var key = p.ImagePath.ToLowerInvariant();
-                    if (!ProcessPathInfoMap.ContainsKey(key))
-                        ProcessPathInfoMap.Add(key, new List<ProcessSnapshotEntry>());
-                    ProcessPathInfoMap[key].Add(p);
+                        var key = p.ImagePath.ToLowerInvariant();
+                        if (!ProcessPathInfoMap.ContainsKey(key))
+                            ProcessPathInfoMap.Add(key, new List<ProcessSnapshotEntry>());
+                        ProcessPathInfoMap[key].Add(p);
+                    }
                 }
 
                 foreach (var e in fwLog)
@@ -353,6 +408,16 @@ namespace pylorak.TinyWall
                 }
             }
 
+            if (chkProcessTree.Checked && (procSnapshotMap != null))
+            {
+                itemColl = BuildProcessTreeItems(itemColl, procSnapshotMap, procCache, packageList, servicePids);
+                list.ListViewItemSorter = null;
+            }
+            else if (list.ListViewItemSorter == null)
+            {
+                list.ListViewItemSorter = SavedListSorter ?? new ListViewItemComparer(10, null, false);
+            }
+
             // Add items to list
             list.BeginUpdate();
             list.Items.Clear();
@@ -363,7 +428,141 @@ namespace pylorak.TinyWall
             IconScanner.Rescan(itemColl, list, IconList);
         }
 
-        private void ConstructListItem(List<ListViewItem> itemColl, ProcessInfo e, string protocol, IPEndPoint localEP, IPEndPoint remoteEP, RemoteNetworkKind netKind, string state, DateTime ts, RuleDirection dir, UwpPackageList uwpList)
+        private static uint GetValidParentPid(uint pid, Dictionary<uint, ProcessSnapshotEntry> procMap)
+        {
+            return Utils.GetValidParentPid(pid, procMap);
+        }
+
+        private List<ListViewItem> BuildProcessTreeItems(
+            List<ListViewItem> flatItems,
+            Dictionary<uint, ProcessSnapshotEntry> procMap,
+            Dictionary<uint, CachedProcessMeta> procCache,
+            UwpPackageList packageList,
+            ServicePidMap servicePids)
+        {
+            var connsByPid = new Dictionary<uint, List<ListViewItem>>();
+            foreach (var li in flatItems)
+            {
+                var pi = (ProcessInfo)li.Tag;
+                if (!connsByPid.TryGetValue(pi.Pid, out var bucket))
+                {
+                    bucket = new List<ListViewItem>();
+                    connsByPid.Add(pi.Pid, bucket);
+                }
+                bucket.Add(li);
+            }
+
+            var includedPids = new HashSet<uint>();
+            var parentOfPid = new Dictionary<uint, uint>();
+
+            foreach (uint startPid in new List<uint>(connsByPid.Keys))
+            {
+                if (startPid == 0)
+                    continue;
+
+                uint cur = startPid;
+                var visited = new HashSet<uint>();
+                while ((cur != 0) && visited.Add(cur))
+                {
+                    includedPids.Add(cur);
+                    uint ppid = GetValidParentPid(cur, procMap);
+                    if ((ppid != 0) && visited.Contains(ppid))
+                        ppid = 0;
+
+                    parentOfPid[cur] = ppid;
+                    if (ppid == 0)
+                        break;
+                    cur = ppid;
+                }
+            }
+
+            // Build placeholder rows for ancestor processes that have no connections of their own
+            var processLabelByPid = new Dictionary<uint, string>();
+            foreach (uint pid in includedPids)
+            {
+                if (!connsByPid.TryGetValue(pid, out var bucket))
+                {
+                    var meta = GetProcessMetaCached(procCache, pid);
+                    string path = meta.Path;
+                    if (string.IsNullOrEmpty(path) && procMap.TryGetValue(pid, out var snap) && !string.IsNullOrEmpty(snap.ImagePath))
+                        path = snap.ImagePath;
+
+                    var pi = ProcessInfo.Create(pid, path, packageList, servicePids, meta.CommandLine, meta.UserName);
+                    var parentItem = CreateParentProcessListItem(pi, packageList);
+                    bucket = new List<ListViewItem> { parentItem };
+                    connsByPid.Add(pid, bucket);
+                }
+
+                processLabelByPid[pid] = bucket[0].Text;
+            }
+
+            // Build parent -> sorted child PIDs adjacency map
+            var childrenByParent = new Dictionary<uint, List<uint>>();
+            foreach (uint pid in includedPids)
+            {
+                uint ppid = parentOfPid.TryGetValue(pid, out uint p) ? p : 0;
+                if (!childrenByParent.TryGetValue(ppid, out var children))
+                {
+                    children = new List<uint>();
+                    childrenByParent.Add(ppid, children);
+                }
+                children.Add(pid);
+            }
+
+            int ComparePids(uint a, uint b)
+            {
+                string la = processLabelByPid.TryGetValue(a, out var sa) ? sa : string.Empty;
+                string lb = processLabelByPid.TryGetValue(b, out var sb) ? sb : string.Empty;
+                int cmp = string.Compare(la, lb, StringComparison.OrdinalIgnoreCase);
+                return (cmp != 0) ? cmp : a.CompareTo(b);
+            }
+
+            foreach (var listPids in childrenByParent.Values)
+                listPids.Sort(ComparePids);
+
+            var result = new List<ListViewItem>(flatItems.Count + includedPids.Count);
+            var emitted = new HashSet<uint>();
+
+            void Visit(uint pid, string indent, bool isLast, bool isRoot)
+            {
+                if (!emitted.Add(pid))
+                    return;
+
+                string branchPrefix = isRoot ? string.Empty : (indent + (isLast ? "└─ " : "├─ "));
+                string childIndent = isRoot ? string.Empty : (indent + (isLast ? "   " : "│  "));
+                bool hasChildren = childrenByParent.TryGetValue(pid, out var kids) && (kids.Count > 0);
+
+                var rows = connsByPid[pid];
+                rows[0].Text = branchPrefix + rows[0].Text;
+                result.Add(rows[0]);
+
+                for (int i = 1; i < rows.Count; ++i)
+                {
+                    string extraPrefix = childIndent + (hasChildren ? "│  · " : "   · ");
+                    rows[i].Text = extraPrefix + rows[i].Text;
+                    result.Add(rows[i]);
+                }
+
+                if (hasChildren && (kids != null))
+                {
+                    for (int i = 0; i < kids.Count; ++i)
+                        Visit(kids[i], childIndent, i == (kids.Count - 1), false);
+                }
+            }
+
+            if (childrenByParent.TryGetValue(0, out var roots))
+            {
+                for (int i = 0; i < roots.Count; ++i)
+                    Visit(roots[i], string.Empty, i == (roots.Count - 1), true);
+            }
+
+            if (connsByPid.TryGetValue(0, out var pidZeroRows))
+                result.AddRange(pidZeroRows);
+
+            return result;
+        }
+
+        private ListViewItem CreateProcessBaseListItem(ProcessInfo e, UwpPackageList uwpList)
         {
             int GetCachedIconIndex(ListViewItem li, int fallbackIconIndex)
             {
@@ -375,39 +574,64 @@ namespace pylorak.TinyWall
                 return idx >= 0 ? idx : fallbackIconIndex;
             }
 
+            // If the process isn't running in an appContainer, we don't want to treat it as UWP package
+            if (e.Package.HasValue && !uwpList.IsAppContainerApp(e.Package.Value))
+                e.Package = null;
+
+            string name = e.Package.HasValue ? e.Package.Value.Name : System.IO.Path.GetFileName(e.Path);
+            if (string.IsNullOrEmpty(name))
+                name = e.Path;
+            string title = (e.Pid != 0) ? $"{name} ({e.Pid})" : $"{name}";
+            ListViewItem li = new(title) { Tag = e, ToolTipText = e.Path };
+
+            if (e.Package.HasValue)
+            {
+                li.ImageIndex = GetCachedIconIndex(li, IconScanner.TemporaryIconIdx[1]);
+            }
+            else if (e.Path == "System")
+            {
+                li.ImageIndex = IconList.Images.IndexOfKey("system");
+            }
+            else if (NetworkPath.IsNetworkPath(e.Path))
+            {
+                li.ImageIndex = IconList.Images.IndexOfKey("network-drive");
+            }
+            else
+            {
+                li.ImageIndex = GetCachedIconIndex(li, IconScanner.TemporaryIconIdx[0]);
+            }
+
+            if (e.Pid == 0)
+                li.SubItems.Add(string.Empty);
+            else
+                li.SubItems.Add(string.Join(", ", e.Services.ToArray()));
+
+            return li;
+        }
+
+        private ListViewItem CreateParentProcessListItem(ProcessInfo e, UwpPackageList uwpList)
+        {
+            ListViewItem li = CreateProcessBaseListItem(e, uwpList);
+            li.SubItems.Add(string.Empty); // Protocol
+            li.SubItems.Add(string.Empty); // Local Port
+            li.SubItems.Add(string.Empty); // Local Address
+            li.SubItems.Add(string.Empty); // Remote Port
+            li.SubItems.Add(string.Empty); // Remote Address
+            li.SubItems.Add(string.Empty); // Network
+            li.SubItems.Add(string.Empty); // Direction
+            li.SubItems.Add("Process (Parent)");
+            li.SubItems.Add(string.Empty); // Timestamp
+            li.SubItems.Add(e.UserName);
+            li.SubItems.Add(e.CommandLine);
+            li.SubItems.Add(ResolveNoteForItem(li).note);
+            return li;
+        }
+
+        private void ConstructListItem(List<ListViewItem> itemColl, ProcessInfo e, string protocol, IPEndPoint localEP, IPEndPoint remoteEP, RemoteNetworkKind netKind, string state, DateTime ts, RuleDirection dir, UwpPackageList uwpList)
+        {
             try
             {
-                // If the process isn't running in an appContainer, we don't want to treat it as UWP package
-                if (e.Package.HasValue && !uwpList.IsAppContainerApp(e.Package.Value))
-                    e.Package = null;
-
-                // Construct list item
-                string name = e.Package.HasValue ? e.Package.Value.Name : System.IO.Path.GetFileName(e.Path);
-                string title = (e.Pid != 0) ? $"{name} ({e.Pid})" : $"{name}";
-                ListViewItem li = new(title) { Tag = e, ToolTipText = e.Path };
-
-                // Add icon
-                if (e.Package.HasValue)
-                {
-                    li.ImageIndex = GetCachedIconIndex(li, IconScanner.TemporaryIconIdx[1]);
-                }
-                else if (e.Path == "System")
-                {
-                    li.ImageIndex = IconList.Images.IndexOfKey("system");
-                }
-                else if (NetworkPath.IsNetworkPath(e.Path))
-                {
-                    li.ImageIndex = IconList.Images.IndexOfKey("network-drive");
-                }
-                else
-                {
-                    li.ImageIndex = GetCachedIconIndex(li, IconScanner.TemporaryIconIdx[0]);
-                }
-
-                if (e.Pid == 0)
-                    li.SubItems.Add(string.Empty);
-                else
-                    li.SubItems.Add(string.Join(", ", e.Services.ToArray()));
+                ListViewItem li = CreateProcessBaseListItem(e, uwpList);
                 li.SubItems.Add(protocol);
                 li.SubItems.Add(localEP.Port.ToString(CultureInfo.InvariantCulture).PadLeft(5));
                 li.SubItems.Add(localEP.Address.ToString());
@@ -430,6 +654,7 @@ namespace pylorak.TinyWall
                 li.SubItems.Add(ts.ToString("yyyy/MM/dd HH:mm:ss"));
                 li.SubItems.Add(e.UserName);
                 li.SubItems.Add(e.CommandLine);
+                li.SubItems.Add(ResolveNoteForItem(li).note);
                 itemColl.Add(li);
             }
             catch
@@ -443,12 +668,22 @@ namespace pylorak.TinyWall
 
         private void list_ColumnClick(object sender, ColumnClickEventArgs e)
         {
-            var oldSorter = (ListViewItemComparer)list.ListViewItemSorter;
+            if (chkProcessTree.Checked)
+                return;
+
+            var oldSorter = list.ListViewItemSorter as ListViewItemComparer;
             var newSorter = new ListViewItemComparer(e.Column);
             if ((oldSorter != null) && (oldSorter.Column == newSorter.Column))
                 newSorter.Ascending = !oldSorter.Ascending;
 
+            SavedListSorter = newSorter;
             list.ListViewItemSorter = newSorter;
+        }
+
+        private void chkProcessTree_CheckedChanged(object? sender, EventArgs e)
+        {
+            if (EnableListUpdate)
+                UpdateList();
         }
 
         private void btnRefresh_Click(object sender, EventArgs e)
@@ -507,6 +742,7 @@ namespace pylorak.TinyWall
             ActiveConfig.Controller.ConnFormBlockedSeconds = (int)this.numBlockedSeconds.Value;
             ActiveConfig.Controller.ConnFormShowInternet = this.chkShowInternet.Checked;
             ActiveConfig.Controller.ConnFormShowLocal = this.chkShowLocal.Checked;
+            ActiveConfig.Controller.ConnFormProcessTree = this.chkProcessTree.Checked;
 
             ActiveConfig.Controller.ConnFormColumnWidths.Clear();
             foreach (ColumnHeader col in list.Columns)
@@ -519,7 +755,8 @@ namespace pylorak.TinyWall
         private void ConnectionsForm_Load(object sender, EventArgs e)
         {
             Utils.SetDoubleBuffering(list, true);
-            list.ListViewItemSorter = new ListViewItemComparer(10, null, false);
+            SavedListSorter = new ListViewItemComparer(10, null, false);
+            list.ListViewItemSorter = SavedListSorter;
 
             if (ActiveConfig.Controller.ConnFormWindowSize.Width != 0)
                 this.Size = ActiveConfig.Controller.ConnFormWindowSize;
@@ -538,6 +775,7 @@ namespace pylorak.TinyWall
             this.numBlockedSeconds.Value = blockedSec;
             this.chkShowInternet.Checked = ActiveConfig.Controller.ConnFormShowInternet;
             this.chkShowLocal.Checked = ActiveConfig.Controller.ConnFormShowLocal;
+            this.chkProcessTree.Checked = ActiveConfig.Controller.ConnFormProcessTree;
 
             foreach (ColumnHeader col in list.Columns)
             {
@@ -627,6 +865,219 @@ namespace pylorak.TinyWall
                 try { GlobalInstances.Controller.AddConnectionHistory(closedHistory.ToArray()); }
                 catch { }
             }
+        }
+
+        private static (string connKey, string ipKey, string procKey) GetConnectionNoteKeys(ListViewItem li)
+        {
+            var pi = (ProcessInfo)li.Tag;
+            string appId = pi.Package.HasValue
+                ? pi.Package.Value.Name
+                : (!string.IsNullOrEmpty(pi.Path) ? pi.Path : $"pid:{pi.Pid}");
+            appId = appId.Trim().ToLowerInvariant();
+
+            string procKey = $"proc|{appId}";
+            string proto = li.SubItems[2].Text.Trim();
+            string localPort = li.SubItems[3].Text.Trim();
+            string remotePort = li.SubItems[5].Text.Trim();
+            string remoteAddr = li.SubItems[6].Text.Trim();
+
+            bool hasValidRemote = IPAddress.TryParse(remoteAddr, out IPAddress? remIp)
+                && !remIp.Equals(IPAddress.Any)
+                && !remIp.Equals(IPAddress.IPv6Any);
+
+            string ipKey = hasValidRemote ? $"ip|{remIp}" : string.Empty;
+            string connKey;
+            if (!string.IsNullOrEmpty(proto))
+            {
+                connKey = hasValidRemote
+                    ? $"conn|{appId}|{proto}|{remIp}:{remotePort}"
+                    : $"conn|{appId}|{proto}|LISTEN|{localPort}";
+            }
+            else
+            {
+                connKey = procKey;
+            }
+
+            return (connKey, ipKey, procKey);
+        }
+
+        private static (string note, int matchedScope) ResolveNoteForItem(ListViewItem li)
+        {
+            var notes = ActiveConfig.Controller.ConnFormNotes;
+            if ((notes == null) || (notes.Count == 0))
+                return (string.Empty, 0);
+
+            (string connKey, string ipKey, string procKey) = GetConnectionNoteKeys(li);
+            if (!string.IsNullOrEmpty(connKey) && notes.TryGetValue(connKey, out string? n1) && !string.IsNullOrWhiteSpace(n1))
+                return (n1, 0);
+            if (!string.IsNullOrEmpty(ipKey) && notes.TryGetValue(ipKey, out string? n2) && !string.IsNullOrWhiteSpace(n2))
+                return (n2, 1);
+            if (!string.IsNullOrEmpty(procKey) && notes.TryGetValue(procKey, out string? n3) && !string.IsNullOrWhiteSpace(n3))
+                return (n3, 2);
+
+            return (string.Empty, 0);
+        }
+
+        private void RefreshAllNoteCells()
+        {
+            list.BeginUpdate();
+            try
+            {
+                foreach (ListViewItem li in list.Items)
+                {
+                    if (li.SubItems.Count > 13)
+                        li.SubItems[13].Text = ResolveNoteForItem(li).note;
+                }
+            }
+            finally
+            {
+                list.EndUpdate();
+            }
+        }
+
+        private void EditSelectedNotes()
+        {
+            if (list.SelectedItems.Count == 0)
+                return;
+
+            var first = list.SelectedItems[0];
+            (string _, string firstIpKey, string firstProcKey) = GetConnectionNoteKeys(first);
+            bool allowIpScope = !string.IsNullOrEmpty(firstIpKey);
+            (string existingNote, int matchedScope) = (list.SelectedItems.Count == 1)
+                ? ResolveNoteForItem(first)
+                : (string.Empty, 0);
+
+            string summary;
+            if (list.SelectedItems.Count == 1)
+            {
+                string procTitle = first.SubItems[0].Text.Trim();
+                string proto = first.SubItems[2].Text.Trim();
+                string remAddr = first.SubItems[6].Text.Trim();
+                string remPort = first.SubItems[5].Text.Trim();
+                string lPort = first.SubItems[3].Text.Trim();
+                summary = string.IsNullOrEmpty(proto)
+                    ? procTitle
+                    : (allowIpScope
+                        ? $"{procTitle}  [{proto} -> {remAddr}:{remPort}]"
+                        : $"{procTitle}  [{proto} Listen :{lPort}]");
+            }
+            else
+            {
+                summary = $"{list.SelectedItems.Count} selected connections";
+            }
+
+            using var dlg = new Form
+            {
+                Text = "Connection Note - TinyWall",
+                Icon = Resources.Icons.firewall,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(460, 215)
+            };
+            Utils.SetRightToLeft(dlg);
+
+            var lblTarget = new Label
+            {
+                Text = summary,
+                Location = new Point(14, 12),
+                Size = new Size(432, 20),
+                AutoEllipsis = true
+            };
+
+            var lblNote = new Label { Text = "Note:", Location = new Point(14, 42), AutoSize = true };
+            var txtNote = new TextBox
+            {
+                Location = new Point(14, 62),
+                Size = new Size(432, 23),
+                Text = existingNote
+            };
+
+            var rbConn = new RadioButton
+            {
+                Text = "This connection (App + Protocol + Target Endpoint)",
+                Location = new Point(14, 96),
+                AutoSize = true,
+                Checked = (matchedScope == 0)
+            };
+            var rbIp = new RadioButton
+            {
+                Text = $"Remote IP ({firstIpKey.Replace("ip|", string.Empty)})",
+                Location = new Point(14, 120),
+                AutoSize = true,
+                Enabled = allowIpScope,
+                Checked = (matchedScope == 1) && allowIpScope
+            };
+            var rbApp = new RadioButton
+            {
+                Text = "Application (all connections for this app)",
+                Location = new Point(14, 144),
+                AutoSize = true,
+                Checked = (matchedScope == 2) || (!rbConn.Checked && !rbIp.Checked)
+            };
+
+            var btnClear = new Button
+            {
+                Text = "Clear Note",
+                Location = new Point(14, 176),
+                Size = new Size(92, 28)
+            };
+            var btnOk = new Button
+            {
+                Text = "OK",
+                DialogResult = DialogResult.OK,
+                Location = new Point(272, 176),
+                Size = new Size(82, 28),
+                Image = GlobalInstances.ApplyBtnIcon,
+                TextImageRelation = TextImageRelation.ImageBeforeText
+            };
+            var btnCancel = new Button
+            {
+                Text = "Cancel",
+                DialogResult = DialogResult.Cancel,
+                Location = new Point(364, 176),
+                Size = new Size(82, 28),
+                Image = GlobalInstances.CancelBtnIcon,
+                TextImageRelation = TextImageRelation.ImageBeforeText
+            };
+
+            btnClear.Click += (_, _) =>
+            {
+                txtNote.Text = string.Empty;
+                dlg.DialogResult = DialogResult.OK;
+                dlg.Close();
+            };
+
+            dlg.AcceptButton = btnOk;
+            dlg.CancelButton = btnCancel;
+            dlg.Controls.AddRange(new Control[] { lblTarget, lblNote, txtNote, rbConn, rbIp, rbApp, btnClear, btnOk, btnCancel });
+
+            if (Utils.IsDarkModeActive(ActiveConfig.Controller))
+                _ = new DarkModeCS(dlg, false) { ColorMode = DarkModeCS.DisplayMode.DarkMode };
+
+            if (dlg.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            string newNote = txtNote.Text.Trim();
+            foreach (ListViewItem li in list.SelectedItems)
+            {
+                (string cKey, string iKey, string pKey) = GetConnectionNoteKeys(li);
+                string? targetKey = rbIp.Checked
+                    ? (string.IsNullOrEmpty(iKey) ? null : iKey)
+                    : (rbApp.Checked ? pKey : cKey);
+
+                if (string.IsNullOrEmpty(targetKey))
+                    continue;
+
+                if (string.IsNullOrEmpty(newNote))
+                    ActiveConfig.Controller.ConnFormNotes.Remove(targetKey!);
+                else
+                    ActiveConfig.Controller.ConnFormNotes[targetKey!] = newNote;
+            }
+
+            ActiveConfig.Controller.Save();
+            RefreshAllNoteCells();
         }
 
         private void mnuConfigureLanIp_Click(object? sender, EventArgs e)
@@ -748,11 +1199,13 @@ namespace pylorak.TinyWall
             try
             {
                 ListViewItem li = list.SelectedItems[0];
+                string procPath = ((ProcessInfo)li.Tag).Path;
+                string query = !string.IsNullOrEmpty(procPath)
+                    ? System.IO.Path.GetFileName(procPath)
+                    : li.SubItems[0].Text;
 
-                const string urlTemplate = @"www.google.com/search?q={0}";
-                string filename = System.IO.Path.GetFileName(((ProcessInfo)li.Tag).Path);
-                string url = string.Format(CultureInfo.InvariantCulture, urlTemplate, filename);
-                Utils.StartProcessAndForget(url, string.Empty, false);
+                string url = string.Format(CultureInfo.InvariantCulture, "https://www.google.com/search?q={0}", Uri.EscapeDataString(query));
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
             }
             catch
             {
@@ -765,11 +1218,12 @@ namespace pylorak.TinyWall
             try
             {
                 ListViewItem li = list.SelectedItems[0];
-
-                const string urlTemplate = @"www.google.com/search?q={0}";
                 string address = li.SubItems[6].Text;
-                string url = string.Format(CultureInfo.InvariantCulture, urlTemplate, address);
-                Utils.StartProcessAndForget(url, string.Empty, false);
+                if (string.IsNullOrWhiteSpace(address))
+                    return;
+
+                string url = string.Format(CultureInfo.InvariantCulture, "https://www.google.com/search?q={0}", Uri.EscapeDataString(address));
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
             }
             catch
             {

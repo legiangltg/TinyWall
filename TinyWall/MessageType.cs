@@ -15,6 +15,7 @@ namespace pylorak.TinyWall
         GET_PROCESS_DETAILS,
         READ_FW_LOG,
         READ_CONNECTION_HISTORY,
+        GET_CUSTOM_HOSTS,
         IS_LOCKED,
 
         // Unprivileged write commands (>1023)
@@ -32,6 +33,7 @@ namespace pylorak.TinyWall
         REENUMERATE_ADDRESSES,
         DELETE_CONNECTION_HISTORY,
         CLEAR_CONNECTION_HISTORY,
+        SET_CUSTOM_HOSTS,
 
         // Service-to-client messages
         DATABASE_UPDATED,

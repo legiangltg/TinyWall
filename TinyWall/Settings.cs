@@ -42,6 +42,10 @@ namespace pylorak.TinyWall
         public bool ConnFormShowInternet = true;
         [DataMember(EmitDefaultValue = false)]
         public bool ConnFormShowLocal = true;
+        [DataMember(EmitDefaultValue = false)]
+        public bool ConnFormProcessTree = false;
+        [DataMember(EmitDefaultValue = false)]
+        public Dictionary<string, string> ConnFormNotes = new();
 
         // History window
         [DataMember(EmitDefaultValue = false)]
@@ -70,6 +74,8 @@ namespace pylorak.TinyWall
         public System.Drawing.Size ProcessesFormWindowSize = new(0, 0);
         [DataMember(EmitDefaultValue = false)]
         public Dictionary<string, int> ProcessesFormColumnWidths = new();
+        [DataMember(EmitDefaultValue = false)]
+        public bool ProcessesFormProcessTree = true;
 
         // Services window
         [DataMember(EmitDefaultValue = false)]
@@ -111,6 +117,7 @@ namespace pylorak.TinyWall
         private void OnDeserialized(StreamingContext sc)
         {
             ConnFormColumnWidths ??= new Dictionary<string, int>();
+            ConnFormNotes ??= new Dictionary<string, string>();
             HistoryFormColumnWidths ??= new Dictionary<string, int>();
             ProcessesFormColumnWidths ??= new Dictionary<string, int>();
             ServicesFormColumnWidths ??= new Dictionary<string, int>();

@@ -39,6 +39,7 @@ namespace pylorak.TinyWall
         private readonly CmdLineArgs StartupOpts;
         private readonly ToolStripMenuItem mnuModeWindowsFirewall;
         private readonly ToolStripMenuItem mnuLanManager;
+        private readonly ToolStripMenuItem mnuEditBlocklists;
 
         private bool m_Locked;
         private bool Locked
@@ -97,6 +98,11 @@ namespace pylorak.TinyWall
             mnuLanManager.Click += mnuLanManager_Click;
             int lanIdx = TrayMenu.Items.IndexOf(mnuAllowLocalSubnet);
             TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 1) : 8, mnuLanManager);
+
+            mnuEditBlocklists = new ToolStripMenuItem("Edit Blocklists...", Resources.Icons.manage);
+            mnuEditBlocklists.Click += mnuEditBlocklists_Click;
+            int blIdx = TrayMenu.Items.IndexOf(mnuEnableHostsBlocklist);
+            TrayMenu.Items.Insert((blIdx >= 0) ? (blIdx + 1) : 10, mnuEditBlocklists);
 
             Utils.SetRightToLeft(TrayMenu);
             MouseInterceptor.MouseLButtonDown += new MouseInterceptor.MouseHookLButtonDown(MouseInterceptor_MouseLButtonDown);
@@ -1016,6 +1022,29 @@ namespace pylorak.TinyWall
             finally
             {
                 ActiveForms.Remove(lf);
+                UpdateDisplay();
+            }
+        }
+
+        private void mnuEditBlocklists_Click(object? sender, EventArgs e)
+        {
+            ShowBlocklistEditor();
+        }
+
+        internal void ShowBlocklistEditor()
+        {
+            if (FlashIfOpen(typeof(BlocklistEditorForm)))
+                return;
+
+            using var bf = new BlocklistEditorForm(this);
+            try
+            {
+                ActiveForms.Add(bf);
+                bf.ShowDialog();
+            }
+            finally
+            {
+                ActiveForms.Remove(bf);
                 UpdateDisplay();
             }
         }

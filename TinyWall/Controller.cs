@@ -164,5 +164,25 @@ namespace pylorak.TinyWall
         {
             return Endpoint.QueueMessage(TwMessageSimple.CreateRequest(MessageType.CLEAR_CONNECTION_HISTORY)).Response.Type;
         }
+
+        public bool TryGetCustomHosts(out string content, out bool isActive)
+        {
+            var resp = Endpoint.QueueMessage(TwMessageGetCustomHosts.CreateRequest()).Response;
+            if (resp is TwMessageGetCustomHosts hostsResp)
+            {
+                content = hostsResp.Content;
+                isActive = hostsResp.IsActive;
+                return true;
+            }
+
+            content = string.Empty;
+            isActive = false;
+            return false;
+        }
+
+        public MessageType SetCustomHosts(string content)
+        {
+            return Endpoint.QueueMessage(TwMessageSetCustomHosts.CreateRequest(content)).Response.Type;
+        }
     }
 }
