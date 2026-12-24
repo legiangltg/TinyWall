@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.Serialization;
@@ -43,6 +43,9 @@ namespace pylorak.TinyWall
 
         [DataMember(EmitDefaultValue = false)]
         public List<FirewallExceptionV3> AppExceptions { get; set; } = new List<FirewallExceptionV3>();
+
+        [DataMember(EmitDefaultValue = false)]
+        public List<ScheduledRule> ScheduledRules { get; set; } = new List<ScheduledRule>();
 
         [DataMember(EmitDefaultValue = false)]
         public bool DisplayOffBlock { get; set; } = false;
@@ -299,20 +302,7 @@ namespace pylorak.TinyWall
             return SourceGenerationContext.Default.ServerConfiguration;
         }
 
-        internal static string AppDataPath
-        {
-            get
-            {
-#if DEBUG
-                return Path.GetDirectoryName(System.Reflection.Assembly.GetEntryAssembly().Location);
-#else
-                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "TinyWall");
-                if (!Directory.Exists(dir))
-                    Directory.CreateDirectory(dir);
-                return dir;
-#endif
-            }
-        }
+        internal static string AppDataPath => AppPaths.AppDataPath;
 
         public ServerConfiguration() { }
 

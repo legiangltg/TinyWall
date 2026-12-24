@@ -1,4 +1,5 @@
-﻿using DarkModeForms;
+using DarkModeForms;
+using pylorak.Utilities;
 using pylorak.Windows;
 using pylorak.Windows.NetStat;
 using System;
@@ -52,6 +53,45 @@ namespace pylorak.TinyWall
                 IconList.Images.IndexOfKey(TEMP_EXE_ICON_KEY),
                 IconList.Images.IndexOfKey(TEMP_STORE_ICON_KEY)
             );
+
+            this.MinimumSize = new Size(1010, 340);
+
+            var mnuSchedule = new ToolStripMenuItem("Schedule Block / Unblock...", Resources.Icons.firewall.ToBitmap());
+            mnuSchedule.Click += mnuSchedule_Click;
+            int unblockIdx = contextMenuStrip1.Items.IndexOf(mnuUnblock);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 1) : 1, mnuSchedule);
+            contextMenuStrip1.Opening += (_, _) =>
+            {
+                bool canSchedule = (list.SelectedIndices.Count == 1) && !string.IsNullOrEmpty(((ProcessInfo)list.SelectedItems[0].Tag).Path);
+                mnuSchedule.Enabled = canSchedule;
+            };
+
+            var btnSchedules = new Button
+            {
+                Text = "Schedules...",
+                Size = new Size(95, btnRefresh.Height),
+                Location = new Point(btnRefresh.Left - 200, btnRefresh.Top),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnSchedules.Click += (_, _) =>
+            {
+                using var sf = new SchedulesForm(Controller);
+                sf.ShowDialog(this);
+            };
+
+            var btnHistory = new Button
+            {
+                Text = "History...",
+                Size = new Size(93, btnRefresh.Height),
+                Location = new Point(btnRefresh.Left - 99, btnRefresh.Top),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnHistory.Click += (_, _) => Controller.ShowConnectionHistory();
+
+            this.Controls.Add(btnSchedules);
+            this.Controls.Add(btnHistory);
         }
 
         private void btnClose_Click(object sender, EventArgs e)
@@ -59,16 +99,49 @@ namespace pylorak.TinyWall
             this.Close();
         }
 
-        private static string GetPathFromPidCached(Dictionary<uint, string> cache, uint pid)
+        private readonly struct CachedProcessMeta
         {
-            if (cache.TryGetValue(pid, out string path))
-                return path;
-            else
+            public readonly string Path;
+            public readonly string CommandLine;
+            public readonly string UserName;
+
+            public CachedProcessMeta(string path, string commandLine, string userName)
             {
-                string ret = Utils.GetPathOfProcessUseTwService(pid, GlobalInstances.Controller);
-                cache.Add(pid, ret);
-                return ret;
+                Path = path;
+                CommandLine = commandLine;
+                UserName = userName;
             }
+        }
+
+        private static CachedProcessMeta GetProcessMetaCached(Dictionary<uint, CachedProcessMeta> cache, uint pid)
+        {
+            if (cache.TryGetValue(pid, out var meta))
+                return meta;
+
+            string path = Utils.GetPathOfProcessUseTwService(pid, GlobalInstances.Controller);
+            Utils.GetDetailsOfProcessUseTwService(pid, GlobalInstances.Controller, out string commandLine, out string userName);
+            meta = new CachedProcessMeta(path, commandLine, userName);
+            cache.Add(pid, meta);
+            return meta;
+        }
+
+        private static ProcessInfo CreateProcessInfoCached(Dictionary<uint, CachedProcessMeta> cache, uint pid, UwpPackageList packageList, ServicePidMap servicePids)
+        {
+            var meta = GetProcessMetaCached(cache, pid);
+            return ProcessInfo.Create(pid, meta.Path, packageList, servicePids, meta.CommandLine, meta.UserName);
+        }
+
+        private bool ShouldDisplayNetwork(RemoteNetworkKind kind, bool isListenEntry)
+        {
+            if (isListenEntry)
+                return true;
+
+            return kind switch
+            {
+                RemoteNetworkKind.Internet => chkShowInternet.Checked,
+                RemoteNetworkKind.Local or RemoteNetworkKind.Loopback => chkShowLocal.Checked,
+                _ => chkShowInternet.Checked || chkShowLocal.Checked,
+            };
         }
 
         private void UpdateList()
@@ -83,8 +156,9 @@ namespace pylorak.TinyWall
 
             var packageList = new UwpPackageList();
             var itemColl = new List<ListViewItem>();
-            var procCache = new Dictionary<uint, string>();
+            var procCache = new Dictionary<uint, CachedProcessMeta>();
             var servicePids = new ServicePidMap();
+            var localSubnets = NetworkClassifier.GetLocalSubnets();
 
             // Retrieve IP tables while waiting for log entries
 
@@ -92,23 +166,31 @@ namespace pylorak.TinyWall
             TcpTable tcpTable = NetStat.GetExtendedTcp4Table(false);
             foreach (TcpRow tcpRow in tcpTable)
             {
-                if ((chkShowListen.Checked && (tcpRow.State == TcpState.Listen))
-                  || (chkShowActive.Checked && (tcpRow.State != TcpState.Listen)))
+                bool isListen = tcpRow.State == TcpState.Listen;
+                if ((chkShowListen.Checked && isListen)
+                  || (chkShowActive.Checked && !isListen))
                 {
-                    var path = GetPathFromPidCached(procCache, tcpRow.ProcessId);
-                    var pi = ProcessInfo.Create(tcpRow.ProcessId, path, packageList, servicePids);
-                    ConstructListItem(itemColl, pi, "TCP", tcpRow.LocalEndPoint, tcpRow.RemoteEndPoint, tcpRow.State.ToString(), now, RuleDirection.Invalid, packageList);
+                    var netKind = NetworkClassifier.ClassifyRemoteAddress(tcpRow.RemoteEndPoint.Address, localSubnets);
+                    if (ShouldDisplayNetwork(netKind, isListen))
+                    {
+                        var pi = CreateProcessInfoCached(procCache, tcpRow.ProcessId, packageList, servicePids);
+                        ConstructListItem(itemColl, pi, "TCP", tcpRow.LocalEndPoint, tcpRow.RemoteEndPoint, netKind, tcpRow.State.ToString(), now, RuleDirection.Invalid, packageList);
+                    }
                 }
             }
             tcpTable = NetStat.GetExtendedTcp6Table(false);
             foreach (TcpRow tcpRow in tcpTable)
             {
-                if ((chkShowListen.Checked && (tcpRow.State == TcpState.Listen))
-                 || (chkShowActive.Checked && (tcpRow.State != TcpState.Listen)))
+                bool isListen = tcpRow.State == TcpState.Listen;
+                if ((chkShowListen.Checked && isListen)
+                 || (chkShowActive.Checked && !isListen))
                 {
-                    var path = GetPathFromPidCached(procCache, tcpRow.ProcessId);
-                    var pi = ProcessInfo.Create(tcpRow.ProcessId, path, packageList, servicePids);
-                    ConstructListItem(itemColl, pi, "TCP", tcpRow.LocalEndPoint, tcpRow.RemoteEndPoint, tcpRow.State.ToString(), now, RuleDirection.Invalid, packageList);
+                    var netKind = NetworkClassifier.ClassifyRemoteAddress(tcpRow.RemoteEndPoint.Address, localSubnets);
+                    if (ShouldDisplayNetwork(netKind, isListen))
+                    {
+                        var pi = CreateProcessInfoCached(procCache, tcpRow.ProcessId, packageList, servicePids);
+                        ConstructListItem(itemColl, pi, "TCP", tcpRow.LocalEndPoint, tcpRow.RemoteEndPoint, netKind, tcpRow.State.ToString(), now, RuleDirection.Invalid, packageList);
+                    }
                 }
             }
 
@@ -118,16 +200,14 @@ namespace pylorak.TinyWall
                 var udpTable = NetStat.GetExtendedUdp4Table(false);
                 foreach (UdpRow udpRow in udpTable)
                 {
-                    var path = GetPathFromPidCached(procCache, udpRow.ProcessId);
-                    var pi = ProcessInfo.Create(udpRow.ProcessId, path, packageList, servicePids);
-                    ConstructListItem(itemColl, pi, "UDP", udpRow.LocalEndPoint, dummyEP, "Listen", now, RuleDirection.Invalid, packageList);
+                    var pi = CreateProcessInfoCached(procCache, udpRow.ProcessId, packageList, servicePids);
+                    ConstructListItem(itemColl, pi, "UDP", udpRow.LocalEndPoint, dummyEP, RemoteNetworkKind.None, "Listen", now, RuleDirection.Invalid, packageList);
                 }
                 udpTable = NetStat.GetExtendedUdp6Table(false);
                 foreach (UdpRow udpRow in udpTable)
                 {
-                    var path = GetPathFromPidCached(procCache, udpRow.ProcessId);
-                    var pi = ProcessInfo.Create(udpRow.ProcessId, path, packageList, servicePids);
-                    ConstructListItem(itemColl, pi, "UDP", udpRow.LocalEndPoint, dummyEP, "Listen", now, RuleDirection.Invalid, packageList);
+                    var pi = CreateProcessInfoCached(procCache, udpRow.ProcessId, packageList, servicePids);
+                    ConstructListItem(itemColl, pi, "UDP", udpRow.LocalEndPoint, dummyEP, RemoteNetworkKind.None, "Listen", now, RuleDirection.Invalid, packageList);
                 }
             }
 
@@ -168,7 +248,7 @@ namespace pylorak.TinyWall
                 }
 
                 var filteredLog = new List<FirewallLogEntry>();
-                TimeSpan refSpan = TimeSpan.FromMinutes(5);
+                TimeSpan refSpan = TimeSpan.FromSeconds((double)numBlockedSeconds.Value);
                 for (int i = 0; i < fwLog.Length; ++i)
                 {
                     FirewallLogEntry newEntry = fwLog[i];
@@ -224,9 +304,21 @@ namespace pylorak.TinyWall
                     var blockedStateText = string.Format(Resources.Messages.ConnectionsBlockedEntryTemplate, blockedReasonText);
                     var localEndPoint = entry.LocalIp is null ? unspecifiedEndpoint : new IPEndPoint(new IPAddress(entry.LocalIp), entry.LocalPort);
                     var remoteEndPoint = entry.RemoteIp is null ? unspecifiedEndpoint : new IPEndPoint(new IPAddress(entry.RemoteIp), entry.RemotePort);
+                    var netKind = NetworkClassifier.ClassifyRemoteAddress(remoteEndPoint.Address, localSubnets);
+                    if (!ShouldDisplayNetwork(netKind, false))
+                        continue;
 
-                    var pi = ProcessInfo.Create(entry.ProcessId, entry.AppPath ?? string.Empty, entry.PackageId, packageList, servicePids);
-                    ConstructListItem(itemColl, pi, entry.Protocol.ToString(), localEndPoint, remoteEndPoint, blockedStateText, entry.Timestamp, entry.Direction, packageList);
+                    string blockedCommandLine = string.Empty;
+                    string blockedUserName = string.Empty;
+                    if (entry.ProcessId != 0)
+                    {
+                        var meta = GetProcessMetaCached(procCache, entry.ProcessId);
+                        blockedCommandLine = meta.CommandLine;
+                        blockedUserName = meta.UserName;
+                    }
+
+                    var pi = ProcessInfo.Create(entry.ProcessId, entry.AppPath ?? string.Empty, entry.PackageId, packageList, servicePids, blockedCommandLine, blockedUserName);
+                    ConstructListItem(itemColl, pi, entry.Protocol.ToString(), localEndPoint, remoteEndPoint, netKind, blockedStateText, entry.Timestamp, entry.Direction, packageList);
                 }
             }
 
@@ -240,7 +332,7 @@ namespace pylorak.TinyWall
             IconScanner.Rescan(itemColl, list, IconList);
         }
 
-        private void ConstructListItem(List<ListViewItem> itemColl, ProcessInfo e, string protocol, IPEndPoint localEP, IPEndPoint remoteEP, string state, DateTime ts, RuleDirection dir, UwpPackageList uwpList)
+        private void ConstructListItem(List<ListViewItem> itemColl, ProcessInfo e, string protocol, IPEndPoint localEP, IPEndPoint remoteEP, RemoteNetworkKind netKind, string state, DateTime ts, RuleDirection dir, UwpPackageList uwpList)
         {
             int GetCachedIconIndex(ListViewItem li, int fallbackIconIndex)
             {
@@ -290,6 +382,7 @@ namespace pylorak.TinyWall
                 li.SubItems.Add(localEP.Address.ToString());
                 li.SubItems.Add(remoteEP.Port.ToString(CultureInfo.InvariantCulture).PadLeft(5));
                 li.SubItems.Add(remoteEP.Address.ToString());
+                li.SubItems.Add(NetworkClassifier.FormatNetworkKind(netKind));
                 switch (dir)
                 {
                     case RuleDirection.In:
@@ -304,6 +397,8 @@ namespace pylorak.TinyWall
                 }
                 li.SubItems.Add(state);
                 li.SubItems.Add(ts.ToString("yyyy/MM/dd HH:mm:ss"));
+                li.SubItems.Add(e.UserName);
+                li.SubItems.Add(e.CommandLine);
                 itemColl.Add(li);
             }
             catch
@@ -340,7 +435,23 @@ namespace pylorak.TinyWall
             UpdateList();
         }
 
+        private void numBlockedSeconds_ValueChanged(object sender, EventArgs e)
+        {
+            if (EnableListUpdate && chkShowBlocked.Checked)
+                UpdateList();
+        }
+
         private void chkShowActive_CheckedChanged(object sender, EventArgs e)
+        {
+            UpdateList();
+        }
+
+        private void chkShowInternet_CheckedChanged(object sender, EventArgs e)
+        {
+            UpdateList();
+        }
+
+        private void chkShowLocal_CheckedChanged(object sender, EventArgs e)
         {
             UpdateList();
         }
@@ -362,6 +473,9 @@ namespace pylorak.TinyWall
             ActiveConfig.Controller.ConnFormShowConnections = this.chkShowActive.Checked;
             ActiveConfig.Controller.ConnFormShowOpenPorts = this.chkShowListen.Checked;
             ActiveConfig.Controller.ConnFormShowBlocked = this.chkShowBlocked.Checked;
+            ActiveConfig.Controller.ConnFormBlockedSeconds = (int)this.numBlockedSeconds.Value;
+            ActiveConfig.Controller.ConnFormShowInternet = this.chkShowInternet.Checked;
+            ActiveConfig.Controller.ConnFormShowLocal = this.chkShowLocal.Checked;
 
             ActiveConfig.Controller.ConnFormColumnWidths.Clear();
             foreach (ColumnHeader col in list.Columns)
@@ -374,7 +488,7 @@ namespace pylorak.TinyWall
         private void ConnectionsForm_Load(object sender, EventArgs e)
         {
             Utils.SetDoubleBuffering(list, true);
-            list.ListViewItemSorter = new ListViewItemComparer(9, null, false);
+            list.ListViewItemSorter = new ListViewItemComparer(10, null, false);
 
             if (ActiveConfig.Controller.ConnFormWindowSize.Width != 0)
                 this.Size = ActiveConfig.Controller.ConnFormWindowSize;
@@ -387,6 +501,12 @@ namespace pylorak.TinyWall
             this.chkShowActive.Checked = ActiveConfig.Controller.ConnFormShowConnections;
             this.chkShowListen.Checked = ActiveConfig.Controller.ConnFormShowOpenPorts;
             this.chkShowBlocked.Checked = ActiveConfig.Controller.ConnFormShowBlocked;
+            int blockedSec = ActiveConfig.Controller.ConnFormBlockedSeconds;
+            if (blockedSec < (int)this.numBlockedSeconds.Minimum || blockedSec > (int)this.numBlockedSeconds.Maximum)
+                blockedSec = 300;
+            this.numBlockedSeconds.Value = blockedSec;
+            this.chkShowInternet.Checked = ActiveConfig.Controller.ConnFormShowInternet;
+            this.chkShowLocal.Checked = ActiveConfig.Controller.ConnFormShowLocal;
 
             foreach (ColumnHeader col in list.Columns)
             {
@@ -414,6 +534,8 @@ namespace pylorak.TinyWall
 
         private void mnuCloseProcess_Click(object sender, EventArgs e)
         {
+            var closedHistory = new List<ConnectionHistoryEntry>();
+
             foreach (ListViewItem li in list.SelectedItems)
             {
                 var pi = (ProcessInfo)li.Tag;
@@ -429,7 +551,30 @@ namespace pylorak.TinyWall
                         if (!proc.WaitForExit(5000))
                             throw new ApplicationException();
                         else
+                        {
+                            int.TryParse(li.SubItems[3].Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int lPort);
+                            int.TryParse(li.SubItems[5].Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int rPort);
+                            closedHistory.Add(new ConnectionHistoryEntry
+                            {
+                                Timestamp = DateTime.Now,
+                                Event = ConnectionHistoryEvent.Closed,
+                                ProcessId = pi.Pid,
+                                ProcessName = pi.Package.HasValue ? pi.Package.Value.Name : System.IO.Path.GetFileName(pi.Path),
+                                AppPath = pi.Path,
+                                Services = li.SubItems[1].Text,
+                                Protocol = li.SubItems[2].Text,
+                                LocalPort = lPort,
+                                LocalAddress = li.SubItems[4].Text,
+                                RemotePort = rPort,
+                                RemoteAddress = li.SubItems[6].Text,
+                                Network = li.SubItems[7].Text,
+                                Direction = li.SubItems[8].Text,
+                                Reason = "Killed by user",
+                                UserName = pi.UserName,
+                                CommandLine = pi.CommandLine
+                            });
                             UpdateList();
+                        }
                     }
                     catch (InvalidOperationException)
                     {
@@ -444,6 +589,41 @@ namespace pylorak.TinyWall
                 {
                     // The app has probably already quit. Leave it at that.
                 }
+            }
+
+            if (closedHistory.Count > 0)
+            {
+                try { GlobalInstances.Controller.AddConnectionHistory(closedHistory.ToArray()); }
+                catch { }
+            }
+        }
+
+        private void mnuSchedule_Click(object? sender, EventArgs e)
+        {
+            if (list.SelectedItems.Count != 1)
+                return;
+
+            if (!Controller.EnsureUnlockedServer())
+                return;
+
+            var pi = (ProcessInfo)list.SelectedItems[0].Tag;
+            if (string.IsNullOrEmpty(pi.Path))
+                return;
+
+            ExceptionSubject subj;
+            if (pi.Package.HasValue)
+                subj = new AppContainerSubject(pi.Package.Value);
+            else if (pi.Services.Count > 0)
+                subj = new ServiceSubject(pi.Path, pi.Services.First());
+            else
+                subj = new ExecutableSubject(pi.Path);
+
+            using var dlg = new ScheduleRuleForm(new ScheduledRule(subj), false);
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+            {
+                var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                confCopy.ActiveProfile.ScheduledRules.Add(dlg.Rule);
+                Controller.ApplyFirewallSettings(confCopy);
             }
         }
 
@@ -482,16 +662,19 @@ namespace pylorak.TinyWall
             try
             {
                 ListViewItem li = list.SelectedItems[0];
+                string filePath = ((ProcessInfo)li.Tag).Path;
+                if (string.IsNullOrEmpty(filePath) || !System.IO.File.Exists(filePath))
+                {
+                    MessageBox.Show(this, Resources.Messages.CannotGetPathOfProcess, Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                    return;
+                }
 
-                const string urlTemplate = @"https://www.virustotal.com/latest-scan/{0}";
-                string hash = Hasher.HashFile(((ProcessInfo)li.Tag).Path);
-                string url = string.Format(CultureInfo.InvariantCulture, urlTemplate, hash);
-                Utils.StartProcessAndForget(url, string.Empty, false);
+                using var vtForm = new VirusTotalScanForm(filePath);
+                vtForm.ShowDialog(this);
             }
             catch
             {
                 MessageBox.Show(this, Resources.Messages.CannotGetPathOfProcess, Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-
             }
         }
 

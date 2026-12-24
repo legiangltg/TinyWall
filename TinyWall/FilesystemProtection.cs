@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.AccessControl;
@@ -115,13 +115,43 @@ namespace pylorak.TinyWall
             throw new InvalidOperationException();
         }
 
+        private static bool SupportsNtfsSecurity(string path)
+        {
+            if (!AppPaths.IsPortable)
+                return true;
+
+            try
+            {
+                string fullPath = Path.GetFullPath(path);
+                string root = Path.GetPathRoot(fullPath);
+                if (string.IsNullOrEmpty(root) || root.StartsWith(@"\\", StringComparison.Ordinal))
+                    return false;
+
+                var drive = new DriveInfo(root);
+                return string.Equals(drive.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static FileStream CreateProtectedFile(string filePath, FileShare share, UserAccess userAccess, FileSystemRights rights = FileSystemRights.FullControl)
         {
+            if (!SupportsNtfsSecurity(filePath))
+                return new FileStream(filePath, FileMode.CreateNew, FileAccess.ReadWrite, share, 4096, FileOptions.None);
+
             return new FileStream(filePath, FileMode.CreateNew, rights, share, 4096, FileOptions.None, ToFileSecurity(GetAcl(userAccess), AdminIdentity));
         }
 
         public static void EnsureFolder(string folderPath, UserAccess userAccess)
         {
+            if (!SupportsNtfsSecurity(folderPath))
+            {
+                Directory.CreateDirectory(folderPath);
+                return;
+            }
+
             // Create (if necessary) folder with correct ACLs
             var dir = new DirectoryInfo(folderPath);
             dir.Create(ToDirectorySecurity(GetAcl(userAccess), AdminIdentity));
@@ -134,6 +164,23 @@ namespace pylorak.TinyWall
 
         public static void EnsureFile(string filePath, UserAccess userAccess)
         {
+            if (!SupportsNtfsSecurity(filePath))
+            {
+                string? dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+
+                if (!File.Exists(filePath))
+                {
+                    try
+                    {
+                        using var _ = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    }
+                    catch (IOException) { }
+                }
+                return;
+            }
+
             try
             {
                 using var _ = CreateProtectedFile(filePath, FileShare.None, userAccess, FileSystemRights.CreateFiles);

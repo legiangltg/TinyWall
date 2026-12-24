@@ -1,4 +1,4 @@
-﻿namespace pylorak.TinyWall
+namespace pylorak.TinyWall
 {
     partial class ConnectionsForm
     {
@@ -39,9 +39,12 @@
             this.columnHeader4 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
             this.columnHeader5 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
             this.columnHeader6 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
+            this.columnHeader13 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
             this.columnHeader8 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
             this.columnHeader7 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
             this.columnHeader9 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
+            this.columnHeader11 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
+            this.columnHeader12 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
             this.contextMenuStrip1 = new System.Windows.Forms.ContextMenuStrip(this.components);
             this.mnuUnblock = new System.Windows.Forms.ToolStripMenuItem();
             this.mnuCloseProcess = new System.Windows.Forms.ToolStripMenuItem();
@@ -57,8 +60,15 @@
             this.chkShowListen = new System.Windows.Forms.CheckBox();
             this.chkShowActive = new System.Windows.Forms.CheckBox();
             this.chkShowBlocked = new System.Windows.Forms.CheckBox();
+            this.chkShowInternet = new System.Windows.Forms.CheckBox();
+            this.chkShowLocal = new System.Windows.Forms.CheckBox();
+            this.pnlBlockedSeconds = new System.Windows.Forms.FlowLayoutPanel();
+            this.numBlockedSeconds = new System.Windows.Forms.NumericUpDown();
+            this.lblBlockedSecondsUnit = new System.Windows.Forms.Label();
             this.tableLayoutPanel1 = new System.Windows.Forms.TableLayoutPanel();
             this.contextMenuStrip1.SuspendLayout();
+            this.pnlBlockedSeconds.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.numBlockedSeconds)).BeginInit();
             this.tableLayoutPanel1.SuspendLayout();
             this.SuspendLayout();
             // 
@@ -80,9 +90,12 @@
             this.columnHeader4,
             this.columnHeader5,
             this.columnHeader6,
+            this.columnHeader13,
             this.columnHeader8,
             this.columnHeader7,
-            this.columnHeader9});
+            this.columnHeader9,
+            this.columnHeader11,
+            this.columnHeader12});
             this.list.ContextMenuStrip = this.contextMenuStrip1;
             this.list.FullRowSelect = true;
             this.list.GridLines = true;
@@ -130,6 +143,11 @@
             this.columnHeader6.Tag = "colRemoteAddress";
             resources.ApplyResources(this.columnHeader6, "columnHeader6");
             // 
+            // columnHeader13
+            // 
+            this.columnHeader13.Tag = "colNetwork";
+            resources.ApplyResources(this.columnHeader13, "columnHeader13");
+            // 
             // columnHeader8
             // 
             this.columnHeader8.Tag = "colDirection";
@@ -145,12 +163,24 @@
             this.columnHeader9.Tag = "colTimestamp";
             resources.ApplyResources(this.columnHeader9, "columnHeader9");
             // 
+            // columnHeader11
+            // 
+            this.columnHeader11.Tag = "colUserName";
+            resources.ApplyResources(this.columnHeader11, "columnHeader11");
+            // 
+            // columnHeader12
+            // 
+            this.columnHeader12.Tag = "colCommandLine";
+            resources.ApplyResources(this.columnHeader12, "columnHeader12");
+            // 
             // contextMenuStrip1
             // 
             this.contextMenuStrip1.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.mnuUnblock,
             this.mnuCloseProcess,
-            this.mnuSearch,
+            this.mnuVirusTotal,
+            this.mnuFileNameOnTheWeb,
+            this.mnuRemoteAddressOnTheWeb,
             this.mnuCopyRemoteAddress,
             this.mnuCopyPath,
             this.mnuOpenFolder});
@@ -174,28 +204,27 @@
             // 
             // mnuSearch
             // 
-            this.mnuSearch.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
-            this.mnuVirusTotal,
-            this.mnuFileNameOnTheWeb,
-            this.mnuRemoteAddressOnTheWeb});
             this.mnuSearch.Image = global::pylorak.TinyWall.Resources.Icons.search;
             this.mnuSearch.Name = "mnuSearch";
             resources.ApplyResources(this.mnuSearch, "mnuSearch");
             // 
             // mnuVirusTotal
             // 
+            this.mnuVirusTotal.Image = global::pylorak.TinyWall.Resources.Icons.search;
             this.mnuVirusTotal.Name = "mnuVirusTotal";
             resources.ApplyResources(this.mnuVirusTotal, "mnuVirusTotal");
             this.mnuVirusTotal.Click += new System.EventHandler(this.mnuVirusTotal_Click);
             // 
             // mnuFileNameOnTheWeb
             // 
+            this.mnuFileNameOnTheWeb.Image = global::pylorak.TinyWall.Resources.Icons.web;
             this.mnuFileNameOnTheWeb.Name = "mnuFileNameOnTheWeb";
             resources.ApplyResources(this.mnuFileNameOnTheWeb, "mnuFileNameOnTheWeb");
             this.mnuFileNameOnTheWeb.Click += new System.EventHandler(this.mnuFileNameOnTheWeb_Click);
             // 
             // mnuRemoteAddressOnTheWeb
             // 
+            this.mnuRemoteAddressOnTheWeb.Image = global::pylorak.TinyWall.Resources.Icons.web;
             this.mnuRemoteAddressOnTheWeb.Name = "mnuRemoteAddressOnTheWeb";
             resources.ApplyResources(this.mnuRemoteAddressOnTheWeb, "mnuRemoteAddressOnTheWeb");
             this.mnuRemoteAddressOnTheWeb.Click += new System.EventHandler(this.mnuRemoteAddressOnTheWeb_Click);
@@ -257,12 +286,66 @@
             this.chkShowBlocked.UseVisualStyleBackColor = true;
             this.chkShowBlocked.CheckedChanged += new System.EventHandler(this.chkShowBlocked_CheckedChanged);
             // 
+            // chkShowInternet
+            // 
+            resources.ApplyResources(this.chkShowInternet, "chkShowInternet");
+            this.chkShowInternet.Checked = true;
+            this.chkShowInternet.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.chkShowInternet.Name = "chkShowInternet";
+            this.chkShowInternet.UseVisualStyleBackColor = true;
+            this.chkShowInternet.CheckedChanged += new System.EventHandler(this.chkShowInternet_CheckedChanged);
+            // 
+            // chkShowLocal
+            // 
+            resources.ApplyResources(this.chkShowLocal, "chkShowLocal");
+            this.chkShowLocal.Checked = true;
+            this.chkShowLocal.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.chkShowLocal.Name = "chkShowLocal";
+            this.chkShowLocal.UseVisualStyleBackColor = true;
+            this.chkShowLocal.CheckedChanged += new System.EventHandler(this.chkShowLocal_CheckedChanged);
+            // 
+            // pnlBlockedSeconds
+            // 
+            resources.ApplyResources(this.pnlBlockedSeconds, "pnlBlockedSeconds");
+            this.pnlBlockedSeconds.Controls.Add(this.numBlockedSeconds);
+            this.pnlBlockedSeconds.Controls.Add(this.lblBlockedSecondsUnit);
+            this.pnlBlockedSeconds.Name = "pnlBlockedSeconds";
+            // 
+            // numBlockedSeconds
+            // 
+            resources.ApplyResources(this.numBlockedSeconds, "numBlockedSeconds");
+            this.numBlockedSeconds.Maximum = new decimal(new int[] {
+            86400,
+            0,
+            0,
+            0});
+            this.numBlockedSeconds.Minimum = new decimal(new int[] {
+            1,
+            0,
+            0,
+            0});
+            this.numBlockedSeconds.Name = "numBlockedSeconds";
+            this.numBlockedSeconds.Value = new decimal(new int[] {
+            300,
+            0,
+            0,
+            0});
+            this.numBlockedSeconds.ValueChanged += new System.EventHandler(this.numBlockedSeconds_ValueChanged);
+            // 
+            // lblBlockedSecondsUnit
+            // 
+            resources.ApplyResources(this.lblBlockedSecondsUnit, "lblBlockedSecondsUnit");
+            this.lblBlockedSecondsUnit.Name = "lblBlockedSecondsUnit";
+            // 
             // tableLayoutPanel1
             // 
             resources.ApplyResources(this.tableLayoutPanel1, "tableLayoutPanel1");
             this.tableLayoutPanel1.Controls.Add(this.chkShowListen, 0, 0);
             this.tableLayoutPanel1.Controls.Add(this.chkShowActive, 0, 1);
             this.tableLayoutPanel1.Controls.Add(this.chkShowBlocked, 0, 2);
+            this.tableLayoutPanel1.Controls.Add(this.chkShowInternet, 1, 0);
+            this.tableLayoutPanel1.Controls.Add(this.chkShowLocal, 1, 1);
+            this.tableLayoutPanel1.Controls.Add(this.pnlBlockedSeconds, 1, 2);
             this.tableLayoutPanel1.Name = "tableLayoutPanel1";
             // 
             // ConnectionsForm
@@ -279,6 +362,9 @@
             this.Load += new System.EventHandler(this.ConnectionsForm_Load);
             this.KeyDown += new System.Windows.Forms.KeyEventHandler(this.ConnectionsForm_KeyDown);
             this.contextMenuStrip1.ResumeLayout(false);
+            this.pnlBlockedSeconds.ResumeLayout(false);
+            this.pnlBlockedSeconds.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.numBlockedSeconds)).EndInit();
             this.tableLayoutPanel1.ResumeLayout(false);
             this.tableLayoutPanel1.PerformLayout();
             this.ResumeLayout(false);
@@ -313,6 +399,14 @@
         private System.Windows.Forms.ColumnHeader columnHeader8;
         private System.Windows.Forms.ColumnHeader columnHeader9;
         private System.Windows.Forms.ColumnHeader columnHeader10;
+        private System.Windows.Forms.ColumnHeader columnHeader11;
+        private System.Windows.Forms.ColumnHeader columnHeader12;
+        private System.Windows.Forms.ColumnHeader columnHeader13;
+        private System.Windows.Forms.CheckBox chkShowInternet;
+        private System.Windows.Forms.CheckBox chkShowLocal;
+        private System.Windows.Forms.FlowLayoutPanel pnlBlockedSeconds;
+        private System.Windows.Forms.NumericUpDown numBlockedSeconds;
+        private System.Windows.Forms.Label lblBlockedSecondsUnit;
         private System.Windows.Forms.TableLayoutPanel tableLayoutPanel1;
         private System.Windows.Forms.ToolStripMenuItem mnuCopyPath;
         private System.Windows.Forms.ToolStripMenuItem mnuOpenFolder;

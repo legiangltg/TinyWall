@@ -1,4 +1,4 @@
-﻿using Microsoft.Samples.TaskDialog;
+using Microsoft.Samples.TaskDialog;
 using Microsoft.Win32;
 using pylorak.Windows;
 using System;
@@ -323,6 +323,29 @@ namespace pylorak.TinyWall
                 ret = controller.TryGetProcessPath(pid);
 
             return ret;
+        }
+
+        internal static void GetDetailsOfProcessUseTwService(uint pid, Controller controller, out string commandLine, out string userName)
+        {
+            if (pid == 0)
+            {
+                commandLine = string.Empty;
+                userName = string.Empty;
+                return;
+            }
+
+            commandLine = (pid == 4) ? string.Empty : ProcessManager.GetProcessCommandLine(pid);
+            userName = ProcessManager.GetProcessUserName(pid);
+
+            if ((string.IsNullOrEmpty(userName) || ((pid != 4) && string.IsNullOrEmpty(commandLine)))
+                && !Program.IsSelfHosted)
+            {
+                controller.TryGetProcessDetails(pid, out string svcCmdLine, out string svcUserName);
+                if (string.IsNullOrEmpty(commandLine))
+                    commandLine = svcCmdLine;
+                if (string.IsNullOrEmpty(userName))
+                    userName = svcUserName;
+            }
         }
 
         internal static string GetPathOfProcess(uint pid)

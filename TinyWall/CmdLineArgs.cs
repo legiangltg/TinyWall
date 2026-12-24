@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace pylorak.TinyWall
 {
@@ -275,6 +275,7 @@ namespace pylorak.TinyWall
     public class CmdLineArgs
     {
         public StartupCommand Command { get; set; } = StartupCommand.Invalid;
+        public bool Portable { get; set; } = AppPaths.IsPortable;
 
         public ControllerCliArgs Controller { get; } = new();
         public ProfileCreatorCliArgs ProfileCreator { get; } = new();
@@ -285,6 +286,21 @@ namespace pylorak.TinyWall
 
         public void ParseArgs(string[] args)
         {
+            var filteredList = new System.Collections.Generic.List<string>(args.Length);
+            foreach (string arg in args)
+            {
+                if (string.Equals(arg, "/portable", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(arg, "-portable", StringComparison.OrdinalIgnoreCase))
+                {
+                    Portable = true;
+                }
+                else
+                {
+                    filteredList.Add(arg);
+                }
+            }
+            args = filteredList.ToArray();
+
             // Determine the main command first. This is done separately from the rest of the args
             // because their validation could depend on the selected command.
             if (args.Length != 0)
@@ -314,11 +330,16 @@ namespace pylorak.TinyWall
             if (Command == StartupCommand.Invalid)
             {
                 // No command was defined, so we select a fallback default
-                Command = Environment.UserInteractive ? StartupCommand.Controller : StartupCommand.Service;
+                Command = Environment.UserInteractive
+                    ? (Portable ? StartupCommand.SelfHosted : StartupCommand.Controller)
+                    : StartupCommand.Service;
                 optsOnly = args;
             }
             else
             {
+                if (Portable && (Command == StartupCommand.Controller))
+                    Command = StartupCommand.SelfHosted;
+
                 // There was a command, consume it from the processed args
                 optsOnly = new string[args.Length - 1];
                 Array.Copy(args, 1, optsOnly, 0, args.Length - 1);

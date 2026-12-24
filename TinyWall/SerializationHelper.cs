@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Pipes;
 using System.Runtime.Serialization;
@@ -34,7 +34,11 @@ namespace pylorak.TinyWall
     [JsonSerializable(typeof(TwMessageError))]
     [JsonSerializable(typeof(TwMessageLocked))]
     [JsonSerializable(typeof(TwMessageGetProcessPath))]
+    [JsonSerializable(typeof(TwMessageGetProcessDetails))]
     [JsonSerializable(typeof(TwMessageReadFwLog))]
+    [JsonSerializable(typeof(TwMessageReadConnectionHistory))]
+    [JsonSerializable(typeof(TwMessageAddConnectionHistory))]
+    [JsonSerializable(typeof(TwMessageDeleteConnectionHistory))]
     [JsonSerializable(typeof(TwMessageIsLocked))]
     [JsonSerializable(typeof(TwMessageUnlock))]
     [JsonSerializable(typeof(TwMessageModeSwitch))]
@@ -51,6 +55,8 @@ namespace pylorak.TinyWall
     [JsonSerializable(typeof(TcpUdpPolicy))]
     [JsonSerializable(typeof(RuleListPolicy))]
     [JsonSerializable(typeof(FirewallExceptionV3))]
+    [JsonSerializable(typeof(ScheduledRule))]
+    [JsonSerializable(typeof(ConnectionHistoryEntry))]
     [JsonSerializable(typeof(ServerConfiguration))]
     [JsonSerializable(typeof(ControllerSettings))]
     [JsonSerializable(typeof(UpdateDescriptor))]

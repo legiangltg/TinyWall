@@ -1,5 +1,6 @@
-﻿using pylorak.Utilities;
+using pylorak.Utilities;
 using pylorak.Windows;
+using pylorak.Windows.NetStat;
 using pylorak.Windows.Services;
 using pylorak.Windows.WFP;
 using pylorak.Windows.WFP.Interop;
@@ -11,6 +12,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Management;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Text;
 using System.Threading;
 
@@ -23,6 +25,8 @@ namespace pylorak.TinyWall
             Blocklist = 9000000,
             RawSocketPermit = 8000000,
             RawSocketBlock = 7000000,
+            ScheduledBlock = 6500000,
+            ScheduledPermit = 6400000,
             UserBlock = 6000000,
             UserPermit = 5000000,
             DefaultPermit = 4000000,
@@ -34,6 +38,13 @@ namespace pylorak.TinyWall
         private readonly BlockingCollection<TwRequest> Q = new(50);
         private readonly PipeServerEndpoint ServerPipe;
         private readonly Timer MinuteTimer;
+        private readonly Timer ScheduleTimer;
+        private readonly Timer TcpMonitorTimer;
+
+        private readonly BlockingCollection<FirewallLogEntry> HistoryBlockQueue = new(4096);
+        private readonly Thread HistoryWorkerThread;
+        private readonly object TcpTrackerLock = new();
+        private Dictionary<TcpConnKey, TcpConnSnapshot>? PreviousTcpConnections;
 
         private readonly CircularBuffer<FirewallLogEntry> FirewallLogEntries = new(500);
         private readonly FileLocker FileLocker = new();
@@ -79,9 +90,11 @@ namespace pylorak.TinyWall
         private bool DisplayCurrentlyOn = true;
         private readonly ServerState VisibleState = new();
 
+        private readonly bool SelfHosted;
         private readonly ManagementEventWatcher ProcessStartWatcher = new(new WqlEventQuery("SELECT * FROM Win32_ProcessStartTrace"));
         private readonly EventMerger RuleReloadEventMerger = new(1000);
-        private readonly Engine WfpEngine = new("TinyWall Session", "", FWPM_SESSION_FLAGS.None, 5000);
+        private readonly Engine WfpEngine;
+        private readonly Engine WfpOptionsEngine;
         private NetEventSubscription? WfpNetEventSubscription = null;
 
         private HashSet<IpAddrMask> LocalSubnetAddreses = new();
@@ -189,6 +202,27 @@ namespace pylorak.TinyWall
                 userExceptions.AddRange(ActiveConfig.Service.ActiveProfile.AppExceptions);
 
                 TranslateExceptionsToRules(userExceptions, rules, false);
+
+                // Apply scheduled block/unblock overrides
+                DateTime now = DateTime.Now;
+                foreach (var srule in ActiveConfig.Service.ActiveProfile.ScheduledRules)
+                {
+                    var effAction = srule.GetEffectiveActionAt(now);
+                    if (!effAction.HasValue)
+                        continue;
+
+                    var schedEx = new FirewallExceptionV3(
+                        srule.Subject,
+                        effAction.Value == ScheduleAction.Block
+                            ? HardBlockPolicy.Instance
+                            : new TcpUdpPolicy(true));
+                    GetRulesForException(
+                        FilterGroup.User,
+                        schedEx,
+                        rules,
+                        (ulong)FilterWeights.ScheduledPermit,
+                        (ulong)FilterWeights.ScheduledBlock);
+                }
             }
         }
 
@@ -348,8 +382,8 @@ namespace pylorak.TinyWall
                 var provider = new FWPM_PROVIDER0();
                 provider.displayData.name = "Karoly Pados";
                 provider.displayData.description = "TinyWall Provider";
-                provider.serviceName = TinyWallService.SERVICE_NAME;
-                provider.flags = FWPM_PROVIDER_FLAGS.FWPM_PROVIDER_FLAG_PERSISTENT;
+                provider.serviceName = SelfHosted ? null! : TinyWallService.SERVICE_NAME;
+                provider.flags = SelfHosted ? 0 : FWPM_PROVIDER_FLAGS.FWPM_PROVIDER_FLAG_PERSISTENT;
                 provider.providerKey = TINYWALL_PROVIDER_KEY;
                 var providerKey = WfpEngine.RegisterProvider(ref provider);
                 Debug.Assert(TINYWALL_PROVIDER_KEY == providerKey);
@@ -363,7 +397,7 @@ namespace pylorak.TinyWall
                     wfpSublayer.Weight = ushort.MaxValue >> 4;
                     wfpSublayer.SublayerKey = slKey;
                     wfpSublayer.ProviderKey = TINYWALL_PROVIDER_KEY;
-                    wfpSublayer.Flags = FWPM_SUBLAYER_FLAGS.FWPM_SUBLAYER_FLAG_PERSISTENT;
+                    wfpSublayer.Flags = SelfHosted ? 0 : FWPM_SUBLAYER_FLAGS.FWPM_SUBLAYER_FLAG_PERSISTENT;
                     WfpEngine.RegisterSublayer(wfpSublayer);
                 }
 
@@ -387,7 +421,7 @@ namespace pylorak.TinyWall
             // firewall rules have been installed at least once.
             // This avoids incorrect filter category association in netevents by making sure
             // FilterCategories is set up correctly according to the firewall settings.
-            try { WfpNetEventSubscription ??= WfpEngine.SubscribeNetEvent(WfpNetEventCallback); }
+            try { WfpNetEventSubscription ??= WfpOptionsEngine.SubscribeNetEvent(WfpNetEventCallback); }
             catch (Exception e) { Utils.LogException(e, Utils.LOG_ID_SERVICE); }
 
             // Start/stop process monitoring
@@ -401,6 +435,42 @@ namespace pylorak.TinyWall
             catch (Exception exception)
             {
                 Utils.LogException(exception, Utils.LOG_ID_SERVICE);
+            }
+
+            RescheduleNextRuleTransition();
+        }
+
+        private void RescheduleNextRuleTransition()
+        {
+            try
+            {
+                DateTime now = DateTime.Now;
+                DateTime? earliest = null;
+                foreach (var srule in ActiveConfig.Service.ActiveProfile.ScheduledRules)
+                {
+                    DateTime? next = srule.GetNextTransitionAfter(now);
+                    if (next.HasValue && (!earliest.HasValue || (next.Value < earliest.Value)))
+                        earliest = next.Value;
+                }
+
+                if (earliest.HasValue)
+                {
+                    double delayMs = Math.Ceiling((earliest.Value - now).TotalMilliseconds) + 50.0;
+                    if (delayMs < 50.0)
+                        delayMs = 50.0;
+                    // Re-arm within 24h so Timer never overflows int32
+                    if (delayMs > 86_400_000.0)
+                        delayMs = 86_400_000.0;
+                    ScheduleTimer.Change((int)delayMs, Timeout.Infinite);
+                }
+                else
+                {
+                    ScheduleTimer.Change(Timeout.Infinite, Timeout.Infinite);
+                }
+            }
+            catch
+            {
+                ScheduleTimer.Change(Timeout.Infinite, Timeout.Infinite);
             }
         }
 
@@ -473,15 +543,25 @@ namespace pylorak.TinyWall
 
             try
             {
-                f.FilterKey = Guid.NewGuid();
-                f.Flags = FilterFlags.FWPM_FILTER_FLAG_PERSISTENT;
-                WfpEngine.RegisterFilter(f);
-                fltCatTrx.Add(f.FilterId, category);
+                if (SelfHosted)
+                {
+                    f.FilterKey = Guid.NewGuid();
+                    f.Flags = 0;
+                    WfpEngine.RegisterFilter(f);
+                    fltCatTrx.Add(f.FilterId, category);
+                }
+                else
+                {
+                    f.FilterKey = Guid.NewGuid();
+                    f.Flags = FilterFlags.FWPM_FILTER_FLAG_PERSISTENT;
+                    WfpEngine.RegisterFilter(f);
+                    fltCatTrx.Add(f.FilterId, category);
 
-                f.FilterKey = Guid.NewGuid();
-                f.Flags = FilterFlags.FWPM_FILTER_FLAG_BOOTTIME;
-                WfpEngine.RegisterFilter(f);
-                fltCatTrx.Add(f.FilterId, category);
+                    f.FilterKey = Guid.NewGuid();
+                    f.Flags = FilterFlags.FWPM_FILTER_FLAG_BOOTTIME;
+                    WfpEngine.RegisterFilter(f);
+                    fltCatTrx.Add(f.FilterId, category);
+                }
             }
             catch { }
         }
@@ -1314,6 +1394,30 @@ namespace pylorak.TinyWall
                         }
                         return args.CreateResponse(entries);
                     }
+                case MessageType.READ_CONNECTION_HISTORY:
+                    {
+                        var args = (TwMessageReadConnectionHistory)req;
+                        var entries = ConnectionHistoryStore.ReadPage(args.Offset, args.Count, out int totalCount);
+                        return args.CreateResponse(totalCount, entries);
+                    }
+                case MessageType.ADD_CONNECTION_HISTORY:
+                    {
+                        var args = (TwMessageAddConnectionHistory)req;
+                        ConnectionHistoryStore.AppendRange(args.Entries);
+                        return args.CreateResponse();
+                    }
+                case MessageType.DELETE_CONNECTION_HISTORY:
+                    {
+                        var args = (TwMessageDeleteConnectionHistory)req;
+                        ConnectionHistoryStore.DeleteByIds(new HashSet<Guid>(args.Ids));
+                        return args.CreateResponse();
+                    }
+                case MessageType.CLEAR_CONNECTION_HISTORY:
+                    {
+                        var args = (TwMessageSimple)req;
+                        ConnectionHistoryStore.Clear();
+                        return args.CreateResponse();
+                    }
                 case MessageType.IS_LOCKED:
                     {
                         var args = (TwMessageIsLocked)req;
@@ -1470,6 +1574,13 @@ namespace pylorak.TinyWall
                         else
                             return args.CreateResponse(path);
                     }
+                case MessageType.GET_PROCESS_DETAILS:
+                    {
+                        var args = (TwMessageGetProcessDetails)req;
+                        string commandLine = ProcessManager.GetProcessCommandLine(args.Pid);
+                        string userName = ProcessManager.GetProcessUserName(args.Pid);
+                        return args.CreateResponse(commandLine, userName);
+                    }
                 case MessageType.SET_PASSPHRASE:
                     {
                         var args = (TwMessageSetPassword)req;
@@ -1499,8 +1610,8 @@ namespace pylorak.TinyWall
 
                         // Event collection might have been disabled by external process or user after we started up,
                         // so re-enable it if that is the case.
-                        if (!WfpEngine.CollectNetEvents)
-                            WfpEngine.CollectNetEvents = true;
+                        if (!WfpOptionsEngine.CollectNetEvents)
+                            WfpOptionsEngine.CollectNetEvents = true;
 
                         // Check for inactivity and lock if necessary
                         if (DateTime.Now - LastControllerCommandTime > TimeSpan.FromMinutes(10))
@@ -1662,8 +1773,12 @@ namespace pylorak.TinyWall
                 try { wfp.UnregisterProvider(TINYWALL_PROVIDER_KEY); } catch { }
         }
 
-        public TinyWallServer()
+        public TinyWallServer(bool selfHosted = false)
         {
+            SelfHosted = selfHosted;
+            WfpEngine = new("TinyWall Session", "", SelfHosted ? FWPM_SESSION_FLAGS.FWPM_SESSION_FLAG_DYNAMIC : FWPM_SESSION_FLAGS.None, 5000);
+            WfpOptionsEngine = SelfHosted ? new("TinyWall Options Session", "", FWPM_SESSION_FLAGS.None, 5000) : WfpEngine;
+
             // Make sure the very-first command is a REINIT
             Q.Add(new TwRequest(TwMessageSimple.CreateRequest(MessageType.REINIT)));
 
@@ -1679,6 +1794,10 @@ namespace pylorak.TinyWall
 
             LogWatcher.NewLogEntry += (sender, entry) => AutoLearnLogEntry(entry);
             MinuteTimer = new Timer(new TimerCallback(TimerCallback), null, Timeout.Infinite, Timeout.Infinite);
+            ScheduleTimer = new Timer(_ => Q.TryAdd(new TwRequest(TwMessageSimple.CreateRequest(MessageType.RELOAD_WFP_FILTERS))), null, Timeout.Infinite, Timeout.Infinite);
+            TcpMonitorTimer = new Timer(_ => PollClosedTcpConnections(), null, Timeout.Infinite, Timeout.Infinite);
+            HistoryWorkerThread = new Thread(HistoryWriterLoop) { Name = "HistoryWriter", IsBackground = true };
+            HistoryWorkerThread.Start();
 
             // Discover network configuration
             ReenumerateAdresses();
@@ -1696,13 +1815,17 @@ namespace pylorak.TinyWall
             using var timer = new HierarchicalStopwatch("Service Run()");
             using var WinDefFirewall = new WindowsFirewall();
             using var NetworkInterfaceWatcher = new IpInterfaceWatcher();
-            using var DisplayOffSubscription = SafeHandlePowerSettingNotification.Create(service.ServiceHandle, PowerSetting.GUID_CONSOLE_DISPLAY_STATE, DeviceNotifFlags.DEVICE_NOTIFY_SERVICE_HANDLE);
-            using var DeviceNotification = SafeHandleDeviceNotification.Create(service.ServiceHandle, DeviceInterfaceClass.GUID_DEVINTERFACE_VOLUME, DeviceNotifFlags.DEVICE_NOTIFY_SERVICE_HANDLE);
+            using var DisplayOffSubscription = (service.ServiceHandle != IntPtr.Zero)
+                ? SafeHandlePowerSettingNotification.Create(service.ServiceHandle, PowerSetting.GUID_CONSOLE_DISPLAY_STATE, DeviceNotifFlags.DEVICE_NOTIFY_SERVICE_HANDLE)
+                : null;
+            using var DeviceNotification = (service.ServiceHandle != IntPtr.Zero)
+                ? SafeHandleDeviceNotification.Create(service.ServiceHandle, DeviceInterfaceClass.GUID_DEVINTERFACE_VOLUME, DeviceNotifFlags.DEVICE_NOTIFY_SERVICE_HANDLE)
+                : null;
             using var MountPointsWatcher = new RegistryWatcher(@"HKEY_LOCAL_MACHINE\SYSTEM\MountedDevices", true);
 
-            WfpEngine.CollectNetEvents = true;
-            using var NetEventCollection = new CallbackOnDispose(() => { try { WfpEngine.CollectNetEvents = false; } catch { } });
-            WfpEngine.EventMatchAnyKeywords = InboundEventMatchKeyword.FWPM_NET_EVENT_KEYWORD_INBOUND_BCAST | InboundEventMatchKeyword.FWPM_NET_EVENT_KEYWORD_INBOUND_MCAST;
+            WfpOptionsEngine.CollectNetEvents = true;
+            using var NetEventCollection = new CallbackOnDispose(() => { try { WfpOptionsEngine.CollectNetEvents = false; } catch { } });
+            WfpOptionsEngine.EventMatchAnyKeywords = InboundEventMatchKeyword.FWPM_NET_EVENT_KEYWORD_INBOUND_BCAST | InboundEventMatchKeyword.FWPM_NET_EVENT_KEYWORD_INBOUND_MCAST;
 
             ProcessStartWatcher.EventArrived += ProcessStartWatcher_EventArrived;
             NetworkInterfaceWatcher.InterfaceChanged += (sender, args) =>
@@ -1721,10 +1844,12 @@ namespace pylorak.TinyWall
             service.FinishStateChange();
 #if !DEBUG
             // Basic software health checks
-            TinyWallDoctor.EnsureHealth(Utils.LOG_ID_SERVICE);
+            if (!SelfHosted)
+                TinyWallDoctor.EnsureHealth(Utils.LOG_ID_SERVICE);
 #endif
 
             MinuteTimer.Change(60000, 60000);
+            TcpMonitorTimer.Change(4000, 4000);
             RunService = true;
             while (RunService)
             {
@@ -1999,6 +2124,8 @@ namespace pylorak.TinyWall
 
             if (eventType == FirewallLogEvent.ClassifyDrop)
             {
+                HistoryBlockQueue.TryAdd(entry);
+
                 bool doWildcardScan = false;
                 lock (WildcardGuard)
                 {
@@ -2112,6 +2239,21 @@ namespace pylorak.TinyWall
                 MinuteTimer.Dispose(wh);
                 wh.WaitOne();
             }
+            if (ScheduleTimer != null)
+            {
+                using WaitHandle wh = new AutoResetEvent(false);
+                ScheduleTimer.Dispose(wh);
+                wh.WaitOne();
+            }
+            if (TcpMonitorTimer != null)
+            {
+                using WaitHandle wh = new AutoResetEvent(false);
+                TcpMonitorTimer.Dispose(wh);
+                wh.WaitOne();
+            }
+            HistoryBlockQueue.CompleteAdding();
+            try { HistoryWorkerThread.Join(2000); } catch { }
+            HistoryBlockQueue.Dispose();
 
             if (CommitLearnedRules())
                 ActiveConfig.Service.Save(ConfigSavePath);
@@ -2121,27 +2263,318 @@ namespace pylorak.TinyWall
             GatewayFilterConditions.Dispose();
             DnsFilterConditions.Dispose();
             LogWatcher.Dispose();
+            if (SelfHosted)
+            {
+                try { HostsFileManager.DisableCustomHostsFile(); } catch { }
+            }
             HostsFileManager.Dispose();
             FileLocker.UnlockAll();
 
             FirewallThreadThrottler.Dispose();
             Q.Dispose();
+            if (!ReferenceEquals(WfpOptionsEngine, WfpEngine))
+                WfpOptionsEngine.Dispose();
             WfpEngine.Dispose();
 
 #if !DEBUG
-            // Basic software health checks
-            TinyWallDoctor.EnsureHealth(Utils.LOG_ID_SERVICE);
-#else
+            if (!SelfHosted)
+            {
+                // Basic software health checks
+                TinyWallDoctor.EnsureHealth(Utils.LOG_ID_SERVICE);
+            }
+            else
+#endif
+            {
+                try
+                {
+                    using var wfp = new Engine("TinyWall Cleanup Session", "", FWPM_SESSION_FLAGS.None, 5000);
+                    using var trx = wfp.BeginTransaction();
+                    DeleteWfpObjects(wfp, true);
+                    trx.Commit();
+                }
+                catch (Exception e) { Utils.LogException(e, Utils.LOG_ID_SERVICE); }
+            }
+            if (SelfHosted)
+                AppPaths.EmptyFolder(AppPaths.PrivateTemp, true);
+            PathMapper.Instance.Dispose();
+        }
+
+        private readonly struct TcpConnKey : IEquatable<TcpConnKey>
+        {
+            public readonly uint Pid;
+            public readonly string LocalAddr;
+            public readonly int LocalPort;
+            public readonly string RemoteAddr;
+            public readonly int RemotePort;
+
+            public TcpConnKey(uint pid, string localAddr, int localPort, string remoteAddr, int remotePort)
+            {
+                Pid = pid;
+                LocalAddr = localAddr;
+                LocalPort = localPort;
+                RemoteAddr = remoteAddr;
+                RemotePort = remotePort;
+            }
+
+            public bool Equals(TcpConnKey other)
+            {
+                return (Pid == other.Pid)
+                    && (LocalPort == other.LocalPort)
+                    && (RemotePort == other.RemotePort)
+                    && string.Equals(LocalAddr, other.LocalAddr, StringComparison.Ordinal)
+                    && string.Equals(RemoteAddr, other.RemoteAddr, StringComparison.Ordinal);
+            }
+
+            public override bool Equals(object? obj) => obj is TcpConnKey other && Equals(other);
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = (int)Pid;
+                    hash = (hash * 397) ^ LocalPort;
+                    hash = (hash * 397) ^ RemotePort;
+                    hash = (hash * 397) ^ LocalAddr.GetHashCode();
+                    hash = (hash * 397) ^ RemoteAddr.GetHashCode();
+                    return hash;
+                }
+            }
+        }
+
+        private sealed class TcpConnSnapshot
+        {
+            public uint Pid;
+            public string ProcessName = string.Empty;
+            public string AppPath = string.Empty;
+            public string Services = string.Empty;
+            public string LocalAddress = string.Empty;
+            public int LocalPort;
+            public string RemoteAddress = string.Empty;
+            public int RemotePort;
+            public string Network = string.Empty;
+            public string UserName = string.Empty;
+            public string CommandLine = string.Empty;
+        }
+
+        private void PollClosedTcpConnections()
+        {
+            if (!Monitor.TryEnter(TcpTrackerLock))
+                return;
+
             try
             {
-                using var wfp = new Engine("TinyWall Cleanup Session", "", FWPM_SESSION_FLAGS.None, 5000);
-                using var trx = wfp.BeginTransaction();
-                DeleteWfpObjects(wfp, true);
-                trx.Commit();
+                var current = new Dictionary<TcpConnKey, TcpConnSnapshot>();
+                var localSubnets = NetworkClassifier.GetLocalSubnets();
+                var pidCache = new Dictionary<uint, (string Path, string CmdLine, string UserName)>();
+                ServicePidMap? svcMap = null;
+
+                void CollectTable(TcpTable table)
+                {
+                    foreach (TcpRow row in table)
+                    {
+                        if ((row.State == TcpState.Listen) || (row.State == TcpState.TimeWait) || (row.State == TcpState.Closed))
+                            continue;
+
+                        string localAddr = row.LocalEndPoint.Address.ToString();
+                        string remoteAddr = row.RemoteEndPoint.Address.ToString();
+                        var key = new TcpConnKey(row.ProcessId, localAddr, row.LocalEndPoint.Port, remoteAddr, row.RemoteEndPoint.Port);
+                        if (current.ContainsKey(key))
+                            continue;
+
+                        if (PreviousTcpConnections != null && PreviousTcpConnections.TryGetValue(key, out var existing))
+                        {
+                            current.Add(key, existing);
+                            continue;
+                        }
+
+                        if (!pidCache.TryGetValue(row.ProcessId, out var meta))
+                        {
+                            string path = Utils.GetPathOfProcess(row.ProcessId);
+                            string cmd = ProcessManager.GetProcessCommandLine(row.ProcessId);
+                            string user = ProcessManager.GetProcessUserName(row.ProcessId);
+                            meta = (path, cmd, user);
+                            pidCache.Add(row.ProcessId, meta);
+                        }
+
+                        svcMap ??= new ServicePidMap();
+                        string services = (row.ProcessId == 0) ? string.Empty : string.Join(", ", svcMap.GetServicesInPid(row.ProcessId));
+                        string procName = string.IsNullOrEmpty(meta.Path) ? string.Empty : Path.GetFileName(meta.Path);
+                        string net = NetworkClassifier.FormatNetworkKind(NetworkClassifier.ClassifyRemoteAddress(row.RemoteEndPoint.Address, localSubnets));
+
+                        current.Add(key, new TcpConnSnapshot
+                        {
+                            Pid = row.ProcessId,
+                            ProcessName = procName,
+                            AppPath = meta.Path,
+                            Services = services,
+                            LocalAddress = localAddr,
+                            LocalPort = row.LocalEndPoint.Port,
+                            RemoteAddress = remoteAddr,
+                            RemotePort = row.RemoteEndPoint.Port,
+                            Network = net,
+                            UserName = meta.UserName,
+                            CommandLine = meta.CmdLine
+                        });
+                    }
+                }
+
+                CollectTable(NetStat.GetExtendedTcp4Table(false));
+                CollectTable(NetStat.GetExtendedTcp6Table(false));
+
+                if (PreviousTcpConnections != null)
+                {
+                    var closedEntries = new List<ConnectionHistoryEntry>();
+                    DateTime now = DateTime.Now;
+                    foreach (var pair in PreviousTcpConnections)
+                    {
+                        if (!current.ContainsKey(pair.Key))
+                        {
+                            var s = pair.Value;
+                            closedEntries.Add(new ConnectionHistoryEntry
+                            {
+                                Timestamp = now,
+                                Event = ConnectionHistoryEvent.Closed,
+                                ProcessId = s.Pid,
+                                ProcessName = s.ProcessName,
+                                AppPath = s.AppPath,
+                                Services = s.Services,
+                                Protocol = "TCP",
+                                LocalPort = s.LocalPort,
+                                LocalAddress = s.LocalAddress,
+                                RemotePort = s.RemotePort,
+                                RemoteAddress = s.RemoteAddress,
+                                Network = s.Network,
+                                Direction = string.Empty,
+                                Reason = "Connection closed",
+                                UserName = s.UserName,
+                                CommandLine = s.CommandLine
+                            });
+                        }
+                    }
+
+                    if (closedEntries.Count > 0)
+                        ConnectionHistoryStore.AppendRange(closedEntries);
+                }
+
+                PreviousTcpConnections = current;
             }
-            catch (Exception e) { Utils.LogException(e, Utils.LOG_ID_SERVICE); }
-#endif
-            PathMapper.Instance.Dispose();
+            catch { }
+            finally
+            {
+                Monitor.Exit(TcpTrackerLock);
+            }
+        }
+
+        private void HistoryWriterLoop()
+        {
+            var batch = new List<ConnectionHistoryEntry>(32);
+            var localSubnets = NetworkClassifier.GetLocalSubnets();
+            DateTime lastSubnetRefresh = DateTime.Now;
+
+            try
+            {
+                foreach (var first in HistoryBlockQueue.GetConsumingEnumerable())
+                {
+                    batch.Clear();
+                    if ((DateTime.Now - lastSubnetRefresh) > TimeSpan.FromSeconds(30))
+                    {
+                        localSubnets = NetworkClassifier.GetLocalSubnets();
+                        lastSubnetRefresh = DateTime.Now;
+                    }
+
+                    var pathPidMap = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+                    try
+                    {
+                        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var p in ProcessManager.CreateToolhelp32SnapshotExtended())
+                        {
+                            if (string.IsNullOrEmpty(p.ImagePath))
+                                continue;
+                            counts.TryGetValue(p.ImagePath, out int c);
+                            counts[p.ImagePath] = c + 1;
+                            if (c == 0)
+                                pathPidMap[p.ImagePath] = p.ProcessId;
+                            else
+                                pathPidMap.Remove(p.ImagePath);
+                        }
+                    }
+                    catch { }
+
+                    var pidMetaCache = new Dictionary<uint, (string Cmd, string User)>();
+                    ServicePidMap? svcMap = null;
+
+                    void AddEntry(FirewallLogEntry e)
+                    {
+                        uint pid = e.ProcessId;
+                        if ((pid == 0) && !string.IsNullOrEmpty(e.AppPath) && pathPidMap.TryGetValue(e.AppPath!, out uint resolvedPid))
+                            pid = resolvedPid;
+
+                        string cmd = string.Empty;
+                        string user = string.Empty;
+                        string services = string.Empty;
+                        if (pid != 0)
+                        {
+                            if (!pidMetaCache.TryGetValue(pid, out var meta))
+                            {
+                                meta = (ProcessManager.GetProcessCommandLine(pid), ProcessManager.GetProcessUserName(pid));
+                                pidMetaCache[pid] = meta;
+                            }
+                            cmd = meta.Cmd;
+                            user = meta.User;
+                            svcMap ??= new ServicePidMap();
+                            services = string.Join(", ", svcMap.GetServicesInPid(pid));
+                        }
+
+                        var localIp = e.LocalIp is null ? IPAddress.IPv6Any : new IPAddress(e.LocalIp);
+                        var remoteIp = e.RemoteIp is null ? IPAddress.IPv6Any : new IPAddress(e.RemoteIp);
+                        string net = NetworkClassifier.FormatNetworkKind(NetworkClassifier.ClassifyRemoteAddress(remoteIp, localSubnets));
+                        string dir = e.Direction switch
+                        {
+                            RuleDirection.In => "In",
+                            RuleDirection.Out => "Out",
+                            _ => string.Empty
+                        };
+                        string reason = e.FilterGroup switch
+                        {
+                            FilterGroup.DefaultAction => "Blocked (Default action)",
+                            FilterGroup.PortScan => "Blocked (Port scan)",
+                            FilterGroup.RawSocket => "Blocked (Raw socket)",
+                            FilterGroup.Blocklist => "Blocked (Blocklist)",
+                            FilterGroup.User => "Blocked (User rule)",
+                            FilterGroup.ExternalApp => "Blocked (External)",
+                            _ => "Blocked"
+                        };
+
+                        string appPath = e.AppPath ?? string.Empty;
+                        batch.Add(new ConnectionHistoryEntry
+                        {
+                            Timestamp = e.Timestamp,
+                            Event = ConnectionHistoryEvent.Blocked,
+                            ProcessId = pid,
+                            ProcessName = string.IsNullOrEmpty(appPath) ? string.Empty : Path.GetFileName(appPath),
+                            AppPath = appPath,
+                            Services = services,
+                            Protocol = e.Protocol.ToString(),
+                            LocalPort = e.LocalPort,
+                            LocalAddress = localIp.ToString(),
+                            RemotePort = e.RemotePort,
+                            RemoteAddress = remoteIp.ToString(),
+                            Network = net,
+                            Direction = dir,
+                            Reason = reason,
+                            UserName = user,
+                            CommandLine = cmd
+                        });
+                    }
+
+                    AddEntry(first);
+                    while ((batch.Count < 64) && HistoryBlockQueue.TryTake(out var next))
+                        AddEntry(next);
+
+                    ConnectionHistoryStore.AppendRange(batch);
+                }
+            }
+            catch { }
         }
     }
 
@@ -2158,16 +2591,20 @@ namespace pylorak.TinyWall
         internal const string SERVICE_NAME = "TinyWall";
         internal const string SERVICE_DISPLAY_NAME = "TinyWall Service";
 
+        private readonly bool SelfHosted;
         private TinyWallServer? Server;
         private Thread? FirewallWorkerThread;
 #if !DEBUG
         private bool IsComputerShuttingDown;
 #endif
-        internal TinyWallService()
+        internal TinyWallService(bool selfHosted = false)
             : base()
         {
+            SelfHosted = selfHosted;
             this.AcceptedControls = ServiceAcceptedControl.SERVICE_ACCEPT_SHUTDOWN;
             this.AcceptedControls |= ServiceAcceptedControl.SERVICE_ACCEPT_POWEREVENT;
+            if (SelfHosted)
+                this.AcceptedControls |= ServiceAcceptedControl.SERVICE_ACCEPT_STOP;
 #if DEBUG
             this.AcceptedControls |= ServiceAcceptedControl.SERVICE_ACCEPT_STOP;
 #endif
@@ -2182,20 +2619,29 @@ namespace pylorak.TinyWall
         {
             try
             {
-                using (Server = new TinyWallServer())
+                using (Server = new TinyWallServer(SelfHosted))
                 {
                     Server.Run(this);
                 }
             }
+            catch (Exception e) when (SelfHosted)
+            {
+                Utils.LogException(e, Utils.LOG_ID_SERVICE);
+                if (IsStateChangePending(CurrentState))
+                    FailStateChange();
+            }
             finally
             {
 #if !DEBUG
-                Thread.MemoryBarrier();
-                if (!IsComputerShuttingDown)    // cannot set service state if a shutdown is already in progress
+                if (!SelfHosted)
                 {
-                    SetServiceStateReached(ServiceState.Stopped);
+                    Thread.MemoryBarrier();
+                    if (!IsComputerShuttingDown)    // cannot set service state if a shutdown is already in progress
+                    {
+                        SetServiceStateReached(ServiceState.Stopped);
+                    }
+                    Process.GetCurrentProcess().Kill();
                 }
-                Process.GetCurrentProcess().Kill();
 #endif
             }
         }
@@ -2226,7 +2672,8 @@ namespace pylorak.TinyWall
         protected override void OnShutdown()
         {
 #if !DEBUG
-            IsComputerShuttingDown = true;
+            if (!SelfHosted)
+                IsComputerShuttingDown = true;
 #endif
             StartStateChange(ServiceState.StopPending);
         }

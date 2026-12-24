@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -192,6 +192,12 @@
   <data name="columnHeader6.Width" type="System.Int32, mscorlib">
     <value>160</value>
   </data>
+  <data name="columnHeader13.Text" xml:space="preserve">
+    <value>Network</value>
+  </data>
+  <data name="columnHeader13.Width" type="System.Int32, mscorlib">
+    <value>85</value>
+  </data>
   <data name="columnHeader8.Text" xml:space="preserve">
     <value>Direction</value>
   </data>
@@ -206,6 +212,18 @@
   </data>
   <data name="columnHeader9.Width" type="System.Int32, mscorlib">
     <value>146</value>
+  </data>
+  <data name="columnHeader11.Text" xml:space="preserve">
+    <value>Username</value>
+  </data>
+  <data name="columnHeader11.Width" type="System.Int32, mscorlib">
+    <value>140</value>
+  </data>
+  <data name="columnHeader12.Text" xml:space="preserve">
+    <value>Command line</value>
+  </data>
+  <data name="columnHeader12.Width" type="System.Int32, mscorlib">
+    <value>260</value>
   </data>
   <metadata name="contextMenuStrip1.TrayLocation" type="System.Drawing.Point, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
     <value>110, 17</value>
@@ -226,19 +244,19 @@
     <value>220, 22</value>
   </data>
   <data name="mnuVirusTotal.Text" xml:space="preserve">
-    <value>On VirusTotal</value>
+    <value>Scan / Upload on VirusTotal...</value>
   </data>
   <data name="mnuFileNameOnTheWeb.Size" type="System.Drawing.Size, System.Drawing">
     <value>220, 22</value>
   </data>
   <data name="mnuFileNameOnTheWeb.Text" xml:space="preserve">
-    <value>File name on the web</value>
+    <value>Search file name on the web</value>
   </data>
   <data name="mnuRemoteAddressOnTheWeb.Size" type="System.Drawing.Size, System.Drawing">
     <value>220, 22</value>
   </data>
   <data name="mnuRemoteAddressOnTheWeb.Text" xml:space="preserve">
-    <value>Remote address on the web</value>
+    <value>Search remote address on the web</value>
   </data>
   <data name="mnuSearch.Size" type="System.Drawing.Size, System.Drawing">
     <value>186, 22</value>
@@ -403,7 +421,7 @@
     <value>40</value>
   </data>
   <data name="chkShowBlocked.Text" xml:space="preserve">
-    <value>Show blocked apps (in last 5 mins)</value>
+    <value>Show blocked apps (in last)</value>
   </data>
   <data name="&gt;&gt;chkShowBlocked.Name" xml:space="preserve">
     <value>chkShowBlocked</value>
@@ -417,6 +435,150 @@
   <data name="&gt;&gt;chkShowBlocked.ZOrder" xml:space="preserve">
     <value>2</value>
   </data>
+  <data name="chkShowInternet.AutoSize" type="System.Boolean, mscorlib">
+    <value>True</value>
+  </data>
+  <data name="chkShowInternet.Dock" type="System.Windows.Forms.DockStyle, System.Windows.Forms">
+    <value>Fill</value>
+  </data>
+  <data name="chkShowInternet.Location" type="System.Drawing.Point, System.Drawing">
+    <value>301, 3</value>
+  </data>
+  <data name="chkShowInternet.Size" type="System.Drawing.Size, System.Drawing">
+    <value>140, 17</value>
+  </data>
+  <data name="chkShowInternet.TabIndex" type="System.Int32, mscorlib">
+    <value>50</value>
+  </data>
+  <data name="chkShowInternet.Text" xml:space="preserve">
+    <value>Show Internet</value>
+  </data>
+  <data name="&gt;&gt;chkShowInternet.Name" xml:space="preserve">
+    <value>chkShowInternet</value>
+  </data>
+  <data name="&gt;&gt;chkShowInternet.Type" xml:space="preserve">
+    <value>System.Windows.Forms.CheckBox, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;chkShowInternet.Parent" xml:space="preserve">
+    <value>tableLayoutPanel1</value>
+  </data>
+  <data name="&gt;&gt;chkShowInternet.ZOrder" xml:space="preserve">
+    <value>3</value>
+  </data>
+  <data name="chkShowLocal.AutoSize" type="System.Boolean, mscorlib">
+    <value>True</value>
+  </data>
+  <data name="chkShowLocal.Dock" type="System.Windows.Forms.DockStyle, System.Windows.Forms">
+    <value>Fill</value>
+  </data>
+  <data name="chkShowLocal.Location" type="System.Drawing.Point, System.Drawing">
+    <value>301, 26</value>
+  </data>
+  <data name="chkShowLocal.Size" type="System.Drawing.Size, System.Drawing">
+    <value>140, 17</value>
+  </data>
+  <data name="chkShowLocal.TabIndex" type="System.Int32, mscorlib">
+    <value>60</value>
+  </data>
+  <data name="chkShowLocal.Text" xml:space="preserve">
+    <value>Show Local</value>
+  </data>
+  <data name="&gt;&gt;chkShowLocal.Name" xml:space="preserve">
+    <value>chkShowLocal</value>
+  </data>
+  <data name="&gt;&gt;chkShowLocal.Type" xml:space="preserve">
+    <value>System.Windows.Forms.CheckBox, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;chkShowLocal.Parent" xml:space="preserve">
+    <value>tableLayoutPanel1</value>
+  </data>
+  <data name="&gt;&gt;chkShowLocal.ZOrder" xml:space="preserve">
+    <value>4</value>
+  </data>
+  <data name="pnlBlockedSeconds.AutoSize" type="System.Boolean, mscorlib">
+    <value>True</value>
+  </data>
+  <data name="pnlBlockedSeconds.AutoSizeMode" type="System.Windows.Forms.AutoSizeMode, System.Windows.Forms">
+    <value>GrowAndShrink</value>
+  </data>
+  <data name="pnlBlockedSeconds.Location" type="System.Drawing.Point, System.Drawing">
+    <value>298, 46</value>
+  </data>
+  <data name="pnlBlockedSeconds.Margin" type="System.Windows.Forms.Padding, System.Windows.Forms">
+    <value>0, 0, 0, 0</value>
+  </data>
+  <data name="pnlBlockedSeconds.Size" type="System.Drawing.Size, System.Drawing">
+    <value>110, 22</value>
+  </data>
+  <data name="pnlBlockedSeconds.TabIndex" type="System.Int32, mscorlib">
+    <value>45</value>
+  </data>
+  <data name="&gt;&gt;pnlBlockedSeconds.Name" xml:space="preserve">
+    <value>pnlBlockedSeconds</value>
+  </data>
+  <data name="&gt;&gt;pnlBlockedSeconds.Type" xml:space="preserve">
+    <value>System.Windows.Forms.FlowLayoutPanel, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;pnlBlockedSeconds.Parent" xml:space="preserve">
+    <value>tableLayoutPanel1</value>
+  </data>
+  <data name="&gt;&gt;pnlBlockedSeconds.ZOrder" xml:space="preserve">
+    <value>5</value>
+  </data>
+  <data name="numBlockedSeconds.Location" type="System.Drawing.Point, System.Drawing">
+    <value>3, 0</value>
+  </data>
+  <data name="numBlockedSeconds.Margin" type="System.Windows.Forms.Padding, System.Windows.Forms">
+    <value>3, 0, 3, 0</value>
+  </data>
+  <data name="numBlockedSeconds.Size" type="System.Drawing.Size, System.Drawing">
+    <value>65, 20</value>
+  </data>
+  <data name="numBlockedSeconds.TabIndex" type="System.Int32, mscorlib">
+    <value>0</value>
+  </data>
+  <data name="&gt;&gt;numBlockedSeconds.Name" xml:space="preserve">
+    <value>numBlockedSeconds</value>
+  </data>
+  <data name="&gt;&gt;numBlockedSeconds.Type" xml:space="preserve">
+    <value>System.Windows.Forms.NumericUpDown, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;numBlockedSeconds.Parent" xml:space="preserve">
+    <value>pnlBlockedSeconds</value>
+  </data>
+  <data name="&gt;&gt;numBlockedSeconds.ZOrder" xml:space="preserve">
+    <value>0</value>
+  </data>
+  <data name="lblBlockedSecondsUnit.AutoSize" type="System.Boolean, mscorlib">
+    <value>True</value>
+  </data>
+  <data name="lblBlockedSecondsUnit.Location" type="System.Drawing.Point, System.Drawing">
+    <value>72, 3</value>
+  </data>
+  <data name="lblBlockedSecondsUnit.Margin" type="System.Windows.Forms.Padding, System.Windows.Forms">
+    <value>0, 3, 0, 0</value>
+  </data>
+  <data name="lblBlockedSecondsUnit.Size" type="System.Drawing.Size, System.Drawing">
+    <value>24, 13</value>
+  </data>
+  <data name="lblBlockedSecondsUnit.TabIndex" type="System.Int32, mscorlib">
+    <value>1</value>
+  </data>
+  <data name="lblBlockedSecondsUnit.Text" xml:space="preserve">
+    <value>sec</value>
+  </data>
+  <data name="&gt;&gt;lblBlockedSecondsUnit.Name" xml:space="preserve">
+    <value>lblBlockedSecondsUnit</value>
+  </data>
+  <data name="&gt;&gt;lblBlockedSecondsUnit.Type" xml:space="preserve">
+    <value>System.Windows.Forms.Label, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;lblBlockedSecondsUnit.Parent" xml:space="preserve">
+    <value>pnlBlockedSeconds</value>
+  </data>
+  <data name="&gt;&gt;lblBlockedSecondsUnit.ZOrder" xml:space="preserve">
+    <value>1</value>
+  </data>
   <data name="tableLayoutPanel1.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Bottom, Left</value>
   </data>
@@ -424,7 +586,7 @@
     <value>True</value>
   </data>
   <data name="tableLayoutPanel1.ColumnCount" type="System.Int32, mscorlib">
-    <value>1</value>
+    <value>2</value>
   </data>
   <data name="tableLayoutPanel1.Location" type="System.Drawing.Point, System.Drawing">
     <value>12, 405</value>
@@ -433,7 +595,7 @@
     <value>3</value>
   </data>
   <data name="tableLayoutPanel1.Size" type="System.Drawing.Size, System.Drawing">
-    <value>298, 69</value>
+    <value>444, 69</value>
   </data>
   <data name="tableLayoutPanel1.TabIndex" type="System.Int32, mscorlib">
     <value>1001</value>
@@ -451,7 +613,7 @@
     <value>0</value>
   </data>
   <data name="tableLayoutPanel1.LayoutSettings" type="System.Windows.Forms.TableLayoutSettings, System.Windows.Forms">
-    <value>&lt;?xml version="1.0" encoding="utf-16"?&gt;&lt;TableLayoutSettings&gt;&lt;Controls&gt;&lt;Control Name="chkShowListen" Row="0" RowSpan="1" Column="0" ColumnSpan="1" /&gt;&lt;Control Name="chkShowActive" Row="1" RowSpan="1" Column="0" ColumnSpan="1" /&gt;&lt;Control Name="chkShowBlocked" Row="2" RowSpan="1" Column="0" ColumnSpan="1" /&gt;&lt;/Controls&gt;&lt;Columns Styles="Percent,100" /&gt;&lt;Rows Styles="AutoSize,0,AutoSize,0,AutoSize,0" /&gt;&lt;/TableLayoutSettings&gt;</value>
+    <value>&lt;?xml version="1.0" encoding="utf-16"?&gt;&lt;TableLayoutSettings&gt;&lt;Controls&gt;&lt;Control Name="chkShowListen" Row="0" RowSpan="1" Column="0" ColumnSpan="1" /&gt;&lt;Control Name="chkShowActive" Row="1" RowSpan="1" Column="0" ColumnSpan="1" /&gt;&lt;Control Name="chkShowBlocked" Row="2" RowSpan="1" Column="0" ColumnSpan="1" /&gt;&lt;Control Name="chkShowInternet" Row="0" RowSpan="1" Column="1" ColumnSpan="1" /&gt;&lt;Control Name="chkShowLocal" Row="1" RowSpan="1" Column="1" ColumnSpan="1" /&gt;&lt;Control Name="pnlBlockedSeconds" Row="2" RowSpan="1" Column="1" ColumnSpan="1" /&gt;&lt;/Controls&gt;&lt;Columns Styles="AutoSize,0,AutoSize,0" /&gt;&lt;Rows Styles="AutoSize,0,AutoSize,0,AutoSize,0" /&gt;&lt;/TableLayoutSettings&gt;</value>
   </data>
   <metadata name="$this.Localizable" type="System.Boolean, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089">
     <value>True</value>
@@ -523,6 +685,24 @@
     <value>columnHeader9</value>
   </data>
   <data name="&gt;&gt;columnHeader9.Type" xml:space="preserve">
+    <value>System.Windows.Forms.ColumnHeader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;columnHeader11.Name" xml:space="preserve">
+    <value>columnHeader11</value>
+  </data>
+  <data name="&gt;&gt;columnHeader11.Type" xml:space="preserve">
+    <value>System.Windows.Forms.ColumnHeader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;columnHeader12.Name" xml:space="preserve">
+    <value>columnHeader12</value>
+  </data>
+  <data name="&gt;&gt;columnHeader12.Type" xml:space="preserve">
+    <value>System.Windows.Forms.ColumnHeader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;columnHeader13.Name" xml:space="preserve">
+    <value>columnHeader13</value>
+  </data>
+  <data name="&gt;&gt;columnHeader13.Type" xml:space="preserve">
     <value>System.Windows.Forms.ColumnHeader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </data>
   <data name="&gt;&gt;mnuUnblock.Name" xml:space="preserve">

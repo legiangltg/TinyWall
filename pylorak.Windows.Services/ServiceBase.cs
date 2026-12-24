@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Threading;
 using System.Runtime.InteropServices;
@@ -218,6 +218,8 @@ namespace pylorak.Windows.Services
         public void FailStateChange(int win32ExitCode = 0, int serviceSpecificExitCode = 0)
         {
             SetServiceStateReached(PreviousState, win32ExitCode, serviceSpecificExitCode);
+            if (PreviousState == ServiceState.Stopped)
+                StoppedEventHandle.Set();
         }
 
         public void FinishStateChange(int win32ExitCode = 0, int serviceSpecificExitCode = 0)

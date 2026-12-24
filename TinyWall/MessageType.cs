@@ -1,4 +1,4 @@
-﻿namespace pylorak.TinyWall
+namespace pylorak.TinyWall
 {
     // Possible message types from controller to service
     public enum MessageType
@@ -12,11 +12,14 @@
         // Read commands (>31)
         GET_SETTINGS = 32,
         GET_PROCESS_PATH,
+        GET_PROCESS_DETAILS,
         READ_FW_LOG,
+        READ_CONNECTION_HISTORY,
         IS_LOCKED,
 
         // Unprivileged write commands (>1023)
         UNLOCK = 1024,
+        ADD_CONNECTION_HISTORY,
 
         // Privileged write commands (>2047)
         MODE_SWITCH = 2048,
@@ -27,6 +30,8 @@
         STOP_SERVICE,
         MINUTE_TIMER,
         REENUMERATE_ADDRESSES,
+        DELETE_CONNECTION_HISTORY,
+        CLEAR_CONNECTION_HISTORY,
 
         // Service-to-client messages
         DATABASE_UPDATED,

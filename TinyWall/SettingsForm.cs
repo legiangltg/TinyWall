@@ -1,4 +1,4 @@
-﻿using DarkModeForms;
+using DarkModeForms;
 using pylorak.Utilities;
 using pylorak.Windows;
 using System;
@@ -641,6 +641,7 @@ namespace pylorak.TinyWall
             lblVersion.Text = string.Format(CultureInfo.CurrentCulture, "{0} {1}", lblVersion.Text, Application.ProductVersion);
 
             InitSettingsUI();
+            btnUpdate.Enabled = !Program.IsSelfHosted && !AppPaths.IsPortable;
 
 #if DEBUG
             //          DataCollection.StopProfile(ProfileLevel.Global, DataCollection.CurrentId);

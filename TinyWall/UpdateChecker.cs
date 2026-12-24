@@ -1,4 +1,4 @@
-﻿using Microsoft.Samples.TaskDialog;
+using Microsoft.Samples.TaskDialog;
 using pylorak.Utilities;
 using pylorak.Windows;
 using System;
@@ -30,6 +30,9 @@ namespace pylorak.TinyWall
 
         internal static void StartUpdate()
         {
+            if (Program.IsSelfHosted || AppPaths.IsPortable)
+                return;
+
             if (!Utils.RunningAsAdmin())
                 throw new InsufficientPrivilegesException("Administrative privileges required.");
 

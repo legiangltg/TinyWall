@@ -847,7 +847,7 @@
     <value>60</value>
   </data>
   <data name="chkEnableBlocklists.Text" xml:space="preserve">
-    <value>Enable blocklists</value>
+    <value>Block from Blocklists</value>
   </data>
   <data name="&gt;&gt;chkEnableBlocklists.Name" xml:space="preserve">
     <value>chkEnableBlocklists</value>

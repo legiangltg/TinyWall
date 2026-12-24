@@ -1,6 +1,7 @@
-﻿
+
 using System;
 using System.Security;
+using System.Security.Principal;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -43,6 +44,9 @@ namespace pylorak.Windows
 
             [DllImport("ntdll")]
             internal static extern int NtQueryInformationProcess(SafeObjectHandle hProcess, int processInformationClass, [Out] out PROCESS_BASIC_INFORMATION processInformation, int processInformationLength, out int returnLength);
+
+            [DllImport("ntdll")]
+            internal static extern int NtQueryInformationProcess(SafeObjectHandle hProcess, int processInformationClass, IntPtr processInformation, int processInformationLength, out int returnLength);
 
             [DllImport("kernel32", SetLastError = true)]
             internal static extern SafeObjectHandle CreateToolhelp32Snapshot(SnapshotFlags flags, int id);
@@ -134,6 +138,27 @@ namespace pylorak.Windows
         {
             public IntPtr TokenAppContainer;
         };
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct UNICODE_STRING
+        {
+            public ushort Length;
+            public ushort MaximumLength;
+            public IntPtr Buffer;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SID_AND_ATTRIBUTES
+        {
+            public IntPtr Sid;
+            public uint Attributes;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TOKEN_USER
+        {
+            public SID_AND_ATTRIBUTES User;
+        }
 
         [Flags]
         internal enum TokenAccessLevels
@@ -412,6 +437,97 @@ namespace pylorak.Windows
             finally
             {
                 hToken.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Retrieves the command line of the specified process, or an empty string if unavailable.
+        /// </summary>
+        public static string GetProcessCommandLine(uint processId)
+        {
+            if ((processId == 0) || (processId == 4))
+                return string.Empty;
+
+            using var hProcess = NativeMethods.OpenProcess(ProcessAccessFlags.QueryLimitedInformation, false, processId);
+            if (hProcess.IsInvalid)
+                return string.Empty;
+
+            const int ProcessCommandLineInformation = 60;
+            _ = NativeMethods.NtQueryInformationProcess(hProcess, ProcessCommandLineInformation, IntPtr.Zero, 0, out int requiredSize);
+            if (requiredSize <= Marshal.SizeOf<UNICODE_STRING>())
+                return string.Empty;
+
+            using var buffer = SafeHGlobalHandle.Alloc(requiredSize, true);
+            if (buffer.IsInvalid)
+                return string.Empty;
+
+            int status = NativeMethods.NtQueryInformationProcess(hProcess, ProcessCommandLineInformation, buffer.DangerousGetHandle(), requiredSize, out _);
+            if (status < 0)
+                return string.Empty;
+
+            var ustr = buffer.ToStruct<UNICODE_STRING>();
+            if ((ustr.Buffer == IntPtr.Zero) || (ustr.Length == 0))
+                return string.Empty;
+
+            long bufStart = buffer.DangerousGetHandle().ToInt64();
+            long bufEnd = bufStart + requiredSize;
+            long strStart = ustr.Buffer.ToInt64();
+            if ((strStart < bufStart) || (strStart + ustr.Length > bufEnd))
+                return string.Empty;
+
+            return Marshal.PtrToStringUni(ustr.Buffer, ustr.Length / sizeof(char)) ?? string.Empty;
+        }
+
+        /// <summary>
+        /// Retrieves the account name (DOMAIN\User) owning the specified process, or an empty string if unavailable.
+        /// </summary>
+        public static string GetProcessUserName(uint processId)
+        {
+            if (processId == 0)
+                return string.Empty;
+
+            using var hProcess = NativeMethods.OpenProcess(ProcessAccessFlags.QueryLimitedInformation, false, processId);
+            if (hProcess.IsInvalid)
+                return string.Empty;
+
+            if (!NativeMethods.OpenProcessToken(hProcess, TokenAccessLevels.TokenQuery, out SafeObjectHandle hToken))
+                return string.Empty;
+
+            using (hToken)
+            {
+                int tokenInfoLen = 128;
+                var hTokenInfo = new HeapSafeHandle(tokenInfoLen);
+                try
+                {
+                    if (!NativeMethods.GetTokenInformation(hToken, TokenInformationClass.TokenUser, hTokenInfo, tokenInfoLen, out int neededLen))
+                    {
+                        if ((Marshal.GetLastWin32Error() != ERROR_INSUFFICIENT_BUFFER) || (neededLen <= 0))
+                            return string.Empty;
+
+                        hTokenInfo.Dispose();
+                        hTokenInfo = new HeapSafeHandle(neededLen);
+                        if (!NativeMethods.GetTokenInformation(hToken, TokenInformationClass.TokenUser, hTokenInfo, neededLen, out _))
+                            return string.Empty;
+                    }
+
+                    var tokenUser = Marshal.PtrToStructure<TOKEN_USER>(hTokenInfo.DangerousGetHandle());
+                    if (tokenUser.User.Sid == IntPtr.Zero)
+                        return string.Empty;
+
+                    var sid = new SecurityIdentifier(tokenUser.User.Sid);
+                    try
+                    {
+                        return sid.Translate(typeof(NTAccount)).Value;
+                    }
+                    catch (IdentityNotMappedException)
+                    {
+                        return sid.Value;
+                    }
+                }
+                finally
+                {
+                    hTokenInfo.Dispose();
+                }
             }
         }
     }

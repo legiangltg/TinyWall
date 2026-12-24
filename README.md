@@ -1,4 +1,4 @@
-﻿<br />
+<br />
 <div align="center">
   <h3 align="center">TinyWall</h3>
 
@@ -35,6 +35,16 @@ This repository houses the source code of TinyWall as found at its [official web
 `TinyWall.exe database-creator /source-folder <path to TinyWall\Database> /output-folder <any-folder>`
 1. Copy the output file to `TinyWall\bin\Debug` to make use of it in Debug builds. For releases, see further below.
 1. Done.
+
+### Portable mode
+
+TinyWall can run in portable (self-hosted) mode without installing a Windows service or writing to `%ProgramData%` / `%AppData%`:
+
+1. Compile TinyWall (and generate `profiles.json` using `database-creator` if you want the built-in application database).
+1. Create an empty marker file named `portable` (or `portable.txt`) next to `TinyWall.exe`, or launch `TinyWall.exe /portable`.
+1. Run `TinyWall.exe` (Administrator privileges are required and requested via UAC; settings, `profiles.json`, `hosts.custom`, and logs are stored in a `Data` subfolder next to `TinyWall.exe`).
+
+In portable mode, TinyWall uses a dynamic WFP session so firewall filters are automatically removed when TinyWall exits.
 
 ### To build the installer / releases
 

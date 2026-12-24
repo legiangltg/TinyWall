@@ -1,4 +1,4 @@
-﻿using Microsoft.Samples.TaskDialog;
+using Microsoft.Samples.TaskDialog;
 using pylorak.Utilities;
 using pylorak.Windows;
 using System;
@@ -80,6 +80,12 @@ namespace pylorak.TinyWall
             catch { }
 
             InitializeComponent();
+
+            var mnuHistory = new ToolStripMenuItem("Connection History...", Resources.Icons.connections);
+            mnuHistory.Click += mnuHistory_Click;
+            int connIdx = TrayMenu.Items.IndexOf(mnuConnections);
+            TrayMenu.Items.Insert((connIdx >= 0) ? (connIdx + 1) : 5, mnuHistory);
+
             Utils.SetRightToLeft(TrayMenu);
             MouseInterceptor.MouseLButtonDown += new MouseInterceptor.MouseHookLButtonDown(MouseInterceptor_MouseLButtonDown);
             TrafficTimer = new System.Threading.Timer(TrafficTimerTick, null, Timeout.Infinite, Timeout.Infinite);
@@ -142,7 +148,7 @@ namespace pylorak.TinyWall
             // If we fail (for whatever reason, no internet, server down etc.), do it silently.
             try
             {
-                if (ActiveConfig.Service.AutoUpdateCheck)
+                if (ActiveConfig.Service.AutoUpdateCheck && !Program.IsSelfHosted && !AppPaths.IsPortable)
                 {
                     UpdateModule? MainAppModule = FirewallState.Update?.GetModule(UpdateDescriptor.MODULE_NAME_MAINBIN);
                     if (MainAppModule is null)
@@ -930,7 +936,7 @@ namespace pylorak.TinyWall
         {
             try
             {
-                Utils.StartProcessAndForget(AppPaths.ExecutablePath, string.Empty, true);
+                Utils.StartProcessAndForget(AppPaths.ExecutablePath, AppPaths.IsPortable ? "/portable" : string.Empty, true);
                 System.Windows.Forms.Application.Exit();
             }
             catch
@@ -955,6 +961,28 @@ namespace pylorak.TinyWall
             finally
             {
                 ActiveForms.Remove(cf);
+            }
+        }
+
+        private void mnuHistory_Click(object? sender, EventArgs e)
+        {
+            ShowConnectionHistory();
+        }
+
+        internal void ShowConnectionHistory()
+        {
+            if (FlashIfOpen(typeof(ConnectionHistoryForm)))
+                return;
+
+            using var hf = new ConnectionHistoryForm(this);
+            try
+            {
+                ActiveForms.Add(hf);
+                hf.ShowDialog();
+            }
+            finally
+            {
+                ActiveForms.Remove(hf);
             }
         }
 
@@ -1075,7 +1103,7 @@ namespace pylorak.TinyWall
 
             LoadSettingsFromServer(out bool comError, true);
 #if !DEBUG
-            if (comError)
+            if (comError && !Program.IsSelfHosted)
             {
                 if (TinyWallDoctor.EnsureServiceInstalledAndRunning(Utils.LOG_ID_GUI, false))
                     LoadSettingsFromServer(out comError, true);

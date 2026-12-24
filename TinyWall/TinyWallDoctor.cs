@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Configuration.Install;
 using System.Diagnostics;
@@ -18,6 +18,9 @@ namespace pylorak.TinyWall
 
         internal static bool IsServiceRunning(string logContext, bool installing)
         {
+            if (Program.IsSelfHosted)
+                return true;
+
 #if !DEBUG
             try
             {
@@ -36,6 +39,9 @@ namespace pylorak.TinyWall
 
         internal static bool IsServiceStopped()
         {
+            if (Program.IsSelfHosted)
+                return true;
+
 #if !DEBUG
             try
             {

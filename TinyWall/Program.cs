@@ -1,9 +1,13 @@
-﻿using pylorak.Utilities;
+using pylorak.Utilities;
 using pylorak.Windows;
+using pylorak.Windows.Services;
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Net;
 using System.Threading;
+using System.Windows.Forms;
 
 namespace pylorak.TinyWall
 {
@@ -20,13 +24,123 @@ namespace pylorak.TinyWall
         }
 
         internal static bool RestartOnQuit { get; set; }
+        internal static bool IsSelfHosted { get; private set; }
         internal static System.Globalization.CultureInfo? DefaultOsCulture { get; set; }
+
+        private static bool IsServiceInstanceRunning()
+        {
+            try
+            {
+                using var existing = Mutex.OpenExisting(@"Global\TinyWallService");
+                return true;
+            }
+            catch (WaitHandleCannotBeOpenedException)
+            {
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return true;
+            }
+        }
+
+        private static string BuildSelfHostedArgs(CmdLineArgs cliArgs)
+        {
+            var args = new List<string>();
+            if (cliArgs.Portable)
+                args.Add("/portable");
+            else
+                args.Add("selfhosted");
+
+            if (cliArgs.Controller.AutoWhitelist.Value)
+                args.Add(cliArgs.Controller.AutoWhitelist.Name);
+            if (cliArgs.Controller.Startup.Value)
+                args.Add(cliArgs.Controller.Startup.Name);
+
+            return string.Join(" ", args);
+        }
+
+        private static ExitCode RunSelfHosted(CmdLineArgs cliArgs)
+        {
+            IsSelfHosted = true;
+
+            if (IsServiceInstanceRunning())
+            {
+                if (Environment.UserInteractive && !cliArgs.Controller.Startup.Value)
+                {
+                    MessageBox.Show(
+                        "Another instance of TinyWall is already running.",
+                        Resources.Messages.TinyWall,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                return ExitCode.AlreadyRunning;
+            }
+
+            if (!Utils.RunningAsAdmin())
+            {
+                try
+                {
+                    Utils.StartProcessAndForget(AppPaths.ExecutablePath, BuildSelfHostedArgs(cliArgs), true);
+                    return ExitCode.Success;
+                }
+                catch (Win32Exception)
+                {
+                    if (Environment.UserInteractive && !cliArgs.Controller.Startup.Value)
+                    {
+                        MessageBox.Show(
+                            "Administrator privileges are required to run TinyWall in portable mode.",
+                            Resources.Messages.TinyWall,
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Error);
+                    }
+                    return ExitCode.InsufficientPrivileges;
+                }
+            }
+
+            using var singleInstanceMutex = new Mutex(true, @"Global\TinyWallService", out bool mutexOk);
+            if (!mutexOk)
+            {
+                if (Environment.UserInteractive && !cliArgs.Controller.Startup.Value)
+                {
+                    MessageBox.Show(
+                        "Another instance of TinyWall is already running.",
+                        Resources.Messages.TinyWall,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                return ExitCode.AlreadyRunning;
+            }
+
+            using var srv = new TinyWallService(selfHosted: true);
+            srv.Start(Array.Empty<string>());
+            WaitHandle.WaitAny(new WaitHandle[] { srv.StartedEvent, srv.StoppedEvent });
+            if (srv.CurrentState != ServiceState.Running)
+            {
+                if (Environment.UserInteractive && !cliArgs.Controller.Startup.Value)
+                {
+                    MessageBox.Show(
+                        $"Failed to start TinyWall firewall engine. See log at:\r\n{Path.Combine(AppPaths.AppDataPath, "logs", "service.log")}",
+                        Resources.Messages.TinyWall,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+                return ExitCode.GenericError;
+            }
+
+            var ret = StartController(cliArgs);
+            srv.Stop();
+            srv.StoppedEvent.WaitOne();
+            return ret;
+        }
 
         private static ExitCode RunStartupCommand(CmdLineArgs cliArgs)
         {
             switch (cliArgs.Command)
             {
                 case StartupCommand.Update:
+                    if (cliArgs.Portable)
+                        return ExitCode.BadArgs;
                     try
                     {
                         Updater.StartUpdate();
@@ -38,21 +152,20 @@ namespace pylorak.TinyWall
                         return ExitCode.InsufficientPrivileges;
                     }
                 case StartupCommand.Install:
+                    if (cliArgs.Portable)
+                        return ExitCode.BadArgs;
                     return TinyWallDoctor.EnsureServiceInstalledAndRunning(Utils.LOG_ID_INSTALLER, true) ? ExitCode.Success : ExitCode.GenericError;
                 case StartupCommand.Uninstall:
+                    if (cliArgs.Portable)
+                        return ExitCode.BadArgs;
                     return TinyWallDoctor.Uninstall() ? ExitCode.Success : ExitCode.GenericError;
                 case StartupCommand.Controller:
                     return StartController(cliArgs);
                 case StartupCommand.SelfHosted:
-                    using (var srv = new TinyWallService())
-                    {
-                        StartService(srv);
-                        var ret = StartController(cliArgs);
-                        srv.Stop();
-                        srv.StoppedEvent.WaitOne();
-                        return ret;
-                    }
+                    return RunSelfHosted(cliArgs);
                 case StartupCommand.Service:
+                    if (cliArgs.Portable)
+                        return ExitCode.BadArgs;
                     using (var srv = new TinyWallService())
                     {
 #if !DEBUG

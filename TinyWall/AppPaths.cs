@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 
 namespace pylorak.TinyWall
@@ -8,12 +8,66 @@ namespace pylorak.TinyWall
         public static string ExecutablePath { get; } = System.Reflection.Assembly.GetEntryAssembly().Location;
         public static string ExecutableFolder { get; } = Path.GetDirectoryName(ExecutablePath);
 
+        public static bool IsPortable { get; } = DetectPortableMode();
+
+        private static bool DetectPortableMode()
+        {
+            try
+            {
+                if (File.Exists(Path.Combine(ExecutableFolder, "portable"))
+                    || File.Exists(Path.Combine(ExecutableFolder, "portable.txt")))
+                {
+                    return true;
+                }
+
+                string[] args = Environment.GetCommandLineArgs();
+                for (int i = 1; i < args.Length; ++i)
+                {
+                    if (string.Equals(args[i], "/portable", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(args[i], "-portable", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
+        private static string EnsurePortableDataFolder()
+        {
+            string dir = Path.Combine(ExecutableFolder, "Data");
+            if (!Directory.Exists(dir))
+                Directory.CreateDirectory(dir);
+
+            // Seed default database/hosts files if placed next to the executable.
+            SeedPortableFile(dir, "profiles.json");
+            SeedPortableFile(dir, "hosts.custom");
+            return dir;
+        }
+
+        private static void SeedPortableFile(string dataDir, string fileName)
+        {
+            try
+            {
+                string target = Path.Combine(dataDir, fileName);
+                string source = Path.Combine(ExecutableFolder, fileName);
+                if (!File.Exists(target) && File.Exists(source))
+                    File.Copy(source, target, false);
+            }
+            catch { }
+        }
+
         public static string PrivateTemp { get; } = Path.Combine(AppDataPath, "temp");
 
         public static string AppDataPath
         {
             get
             {
+                if (IsPortable)
+                    return EnsurePortableDataFolder();
+
 #if DEBUG
                 return ExecutableFolder;
 #else
@@ -29,6 +83,9 @@ namespace pylorak.TinyWall
         {
             get
             {
+                if (IsPortable)
+                    return EnsurePortableDataFolder();
+
 #if DEBUG
                 return ExecutableFolder;
 #else

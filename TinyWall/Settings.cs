@@ -1,4 +1,4 @@
-﻿using pylorak.Utilities;
+using pylorak.Utilities;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -18,6 +18,8 @@ namespace pylorak.TinyWall
         public string Language = "auto";
         [DataMember(EmitDefaultValue = false)]
         public string UiTheme = "auto";
+        [DataMember(EmitDefaultValue = false)]
+        public string VirusTotalApiKey = string.Empty;
 
         // Connections window
         [DataMember(EmitDefaultValue = false)]
@@ -34,6 +36,30 @@ namespace pylorak.TinyWall
         public bool ConnFormShowOpenPorts = false;
         [DataMember(EmitDefaultValue = false)]
         public bool ConnFormShowBlocked = false;
+        [DataMember(EmitDefaultValue = false)]
+        public int ConnFormBlockedSeconds = 300;
+        [DataMember(EmitDefaultValue = false)]
+        public bool ConnFormShowInternet = true;
+        [DataMember(EmitDefaultValue = false)]
+        public bool ConnFormShowLocal = true;
+
+        // History window
+        [DataMember(EmitDefaultValue = false)]
+        public System.Windows.Forms.FormWindowState HistoryFormWindowState = System.Windows.Forms.FormWindowState.Normal;
+        [DataMember(EmitDefaultValue = false)]
+        public System.Drawing.Point HistoryFormWindowLoc = new(0, 0);
+        [DataMember(EmitDefaultValue = false)]
+        public System.Drawing.Size HistoryFormWindowSize = new(0, 0);
+        [DataMember(EmitDefaultValue = false)]
+        public Dictionary<string, int> HistoryFormColumnWidths = new();
+        [DataMember(EmitDefaultValue = false)]
+        public bool HistoryFormShowBlocked = true;
+        [DataMember(EmitDefaultValue = false)]
+        public bool HistoryFormShowClosed = true;
+        [DataMember(EmitDefaultValue = false)]
+        public bool HistoryFormShowInternet = true;
+        [DataMember(EmitDefaultValue = false)]
+        public bool HistoryFormShowLocal = true;
 
         // Processes window
         [DataMember(EmitDefaultValue = false)]
@@ -85,6 +111,7 @@ namespace pylorak.TinyWall
         private void OnDeserialized(StreamingContext sc)
         {
             ConnFormColumnWidths ??= new Dictionary<string, int>();
+            HistoryFormColumnWidths ??= new Dictionary<string, int>();
             ProcessesFormColumnWidths ??= new Dictionary<string, int>();
             ServicesFormColumnWidths ??= new Dictionary<string, int>();
             UwpPackagesFormColumnWidths ??= new Dictionary<string, int>();

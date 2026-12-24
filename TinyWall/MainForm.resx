@@ -144,7 +144,7 @@
     <value>Change mode</value>
   </data>
   <data name="mnuManage.Text" xml:space="preserve">
-    <value>Manage</value>
+    <value>Settings</value>
   </data>
   <data name="mnuConnections.Text" xml:space="preserve">
     <value>Show connections</value>
@@ -159,7 +159,7 @@
     <value>Unblock LAN traffic</value>
   </data>
   <data name="mnuEnableHostsBlocklist.Text" xml:space="preserve">
-    <value>Enable blocklists</value>
+    <value>Block from Blocklists</value>
   </data>
   <data name="mnuWhitelistByExecutable.ShortcutKeyDisplayString" xml:space="preserve">
     <value>Ctrl+Shift+E</value>

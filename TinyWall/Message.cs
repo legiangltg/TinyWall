@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -19,7 +19,12 @@ namespace pylorak.TinyWall
                 MessageType.RESPONSE_ERROR => (TwMessage?)JsonSerializer.Deserialize<TwMessageError>(ref reader, SourceGenerationContext.Default.TwMessageError),
                 MessageType.RESPONSE_LOCKED => (TwMessage?)JsonSerializer.Deserialize<TwMessageLocked>(ref reader, SourceGenerationContext.Default.TwMessageLocked),
                 MessageType.GET_PROCESS_PATH => (TwMessage?)JsonSerializer.Deserialize<TwMessageGetProcessPath>(ref reader, SourceGenerationContext.Default.TwMessageGetProcessPath),
+                MessageType.GET_PROCESS_DETAILS => (TwMessage?)JsonSerializer.Deserialize<TwMessageGetProcessDetails>(ref reader, SourceGenerationContext.Default.TwMessageGetProcessDetails),
                 MessageType.READ_FW_LOG => (TwMessage?)JsonSerializer.Deserialize<TwMessageReadFwLog>(ref reader, SourceGenerationContext.Default.TwMessageReadFwLog),
+                MessageType.READ_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageReadConnectionHistory>(ref reader, SourceGenerationContext.Default.TwMessageReadConnectionHistory),
+                MessageType.ADD_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageAddConnectionHistory>(ref reader, SourceGenerationContext.Default.TwMessageAddConnectionHistory),
+                MessageType.DELETE_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageDeleteConnectionHistory>(ref reader, SourceGenerationContext.Default.TwMessageDeleteConnectionHistory),
+                MessageType.CLEAR_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageSimple>(ref reader, SourceGenerationContext.Default.TwMessageSimple),
                 MessageType.IS_LOCKED => (TwMessage?)JsonSerializer.Deserialize<TwMessageIsLocked>(ref reader, SourceGenerationContext.Default.TwMessageIsLocked),
                 MessageType.UNLOCK => (TwMessage?)JsonSerializer.Deserialize<TwMessageUnlock>(ref reader, SourceGenerationContext.Default.TwMessageUnlock),
                 MessageType.MODE_SWITCH => (TwMessage?)JsonSerializer.Deserialize<TwMessageModeSwitch>(ref reader, SourceGenerationContext.Default.TwMessageModeSwitch),
@@ -51,8 +56,16 @@ namespace pylorak.TinyWall
                     JsonSerializer.Serialize<TwMessageLocked>(writer, typedVal, SourceGenerationContext.Default.TwMessageLocked); break;
                 case TwMessageGetProcessPath typedVal:
                     JsonSerializer.Serialize<TwMessageGetProcessPath>(writer, typedVal, SourceGenerationContext.Default.TwMessageGetProcessPath); break;
+                case TwMessageGetProcessDetails typedVal:
+                    JsonSerializer.Serialize<TwMessageGetProcessDetails>(writer, typedVal, SourceGenerationContext.Default.TwMessageGetProcessDetails); break;
                 case TwMessageReadFwLog typedVal:
                     JsonSerializer.Serialize<TwMessageReadFwLog>(writer, typedVal, SourceGenerationContext.Default.TwMessageReadFwLog); break;
+                case TwMessageReadConnectionHistory typedVal:
+                    JsonSerializer.Serialize<TwMessageReadConnectionHistory>(writer, typedVal, SourceGenerationContext.Default.TwMessageReadConnectionHistory); break;
+                case TwMessageAddConnectionHistory typedVal:
+                    JsonSerializer.Serialize<TwMessageAddConnectionHistory>(writer, typedVal, SourceGenerationContext.Default.TwMessageAddConnectionHistory); break;
+                case TwMessageDeleteConnectionHistory typedVal:
+                    JsonSerializer.Serialize<TwMessageDeleteConnectionHistory>(writer, typedVal, SourceGenerationContext.Default.TwMessageDeleteConnectionHistory); break;
                 case TwMessageIsLocked typedVal:
                     JsonSerializer.Serialize<TwMessageIsLocked>(writer, typedVal, SourceGenerationContext.Default.TwMessageIsLocked); break;
                 case TwMessageUnlock typedVal:
@@ -216,6 +229,35 @@ namespace pylorak.TinyWall
         }
     }
 
+    public record TwMessageGetProcessDetails : TwMessage
+    {
+        public uint Pid { get; }
+        public string CommandLine { get; }
+        public string UserName { get; }
+
+        [JsonConstructor]
+        public TwMessageGetProcessDetails(uint pid, string commandLine, string userName) :
+            base(MessageType.GET_PROCESS_DETAILS)
+        {
+            Pid = pid;
+            CommandLine = commandLine;
+            UserName = userName;
+        }
+
+        public static TwMessageGetProcessDetails CreateRequest(uint pid)
+        {
+            return new TwMessageGetProcessDetails(pid, string.Empty, string.Empty);
+        }
+
+#pragma warning disable IDE0079 // Remove unnecessary suppression
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static")]
+#pragma warning restore IDE0079 // Remove unnecessary suppression
+        public TwMessageGetProcessDetails CreateResponse(string commandLine, string userName)
+        {
+            return new TwMessageGetProcessDetails(Pid, commandLine, userName);
+        }
+    }
+
     public record TwMessageReadFwLog : TwMessage
     {
         public FirewallLogEntry[] Entries { get; }
@@ -238,6 +280,87 @@ namespace pylorak.TinyWall
         public TwMessageReadFwLog CreateResponse(FirewallLogEntry[] entries)
         {
             return new TwMessageReadFwLog(entries);
+        }
+    }
+
+    public record TwMessageReadConnectionHistory : TwMessage
+    {
+        public int Offset { get; }
+        public int Count { get; }
+        public int TotalCount { get; }
+        public ConnectionHistoryEntry[] Entries { get; }
+
+        [JsonConstructor]
+        public TwMessageReadConnectionHistory(int offset, int count, int totalCount, ConnectionHistoryEntry[] entries) :
+            base(MessageType.READ_CONNECTION_HISTORY)
+        {
+            Offset = offset;
+            Count = count;
+            TotalCount = totalCount;
+            Entries = entries;
+        }
+
+        public static TwMessageReadConnectionHistory CreateRequest(int offset, int count)
+        {
+            return new TwMessageReadConnectionHistory(offset, count, 0, Array.Empty<ConnectionHistoryEntry>());
+        }
+
+#pragma warning disable IDE0079 // Remove unnecessary suppression
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static")]
+#pragma warning restore IDE0079 // Remove unnecessary suppression
+        public TwMessageReadConnectionHistory CreateResponse(int totalCount, ConnectionHistoryEntry[] entries)
+        {
+            return new TwMessageReadConnectionHistory(Offset, Count, totalCount, entries);
+        }
+    }
+
+    public record TwMessageAddConnectionHistory : TwMessage
+    {
+        public ConnectionHistoryEntry[] Entries { get; }
+
+        [JsonConstructor]
+        public TwMessageAddConnectionHistory(ConnectionHistoryEntry[] entries) :
+            base(MessageType.ADD_CONNECTION_HISTORY)
+        {
+            Entries = entries;
+        }
+
+        public static TwMessageAddConnectionHistory CreateRequest(ConnectionHistoryEntry[] entries)
+        {
+            return new TwMessageAddConnectionHistory(entries);
+        }
+
+#pragma warning disable IDE0079 // Remove unnecessary suppression
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static")]
+#pragma warning restore IDE0079 // Remove unnecessary suppression
+        public TwMessageAddConnectionHistory CreateResponse()
+        {
+            return new TwMessageAddConnectionHistory(Array.Empty<ConnectionHistoryEntry>());
+        }
+    }
+
+    public record TwMessageDeleteConnectionHistory : TwMessage
+    {
+        public Guid[] Ids { get; }
+
+        [JsonConstructor]
+        public TwMessageDeleteConnectionHistory(Guid[] ids) :
+            base(MessageType.DELETE_CONNECTION_HISTORY)
+        {
+            Ids = ids;
+        }
+
+        public static TwMessageDeleteConnectionHistory CreateRequest(Guid[] ids)
+        {
+            return new TwMessageDeleteConnectionHistory(ids);
+        }
+
+#pragma warning disable IDE0079 // Remove unnecessary suppression
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static")]
+#pragma warning restore IDE0079 // Remove unnecessary suppression
+        public TwMessageDeleteConnectionHistory CreateResponse()
+        {
+            return new TwMessageDeleteConnectionHistory(Array.Empty<Guid>());
         }
     }
 

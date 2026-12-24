@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using pylorak.Utilities;
 
@@ -104,6 +104,65 @@ namespace pylorak.TinyWall
             }
             else
                 return string.Empty;
+        }
+
+        public void TryGetProcessDetails(uint pid, out string commandLine, out string userName)
+        {
+            var resp = Endpoint.QueueMessage(TwMessageGetProcessDetails.CreateRequest(pid)).Response;
+            if (resp is TwMessageGetProcessDetails respArgs)
+            {
+                commandLine = respArgs.CommandLine;
+                userName = respArgs.UserName;
+            }
+            else
+            {
+                commandLine = string.Empty;
+                userName = string.Empty;
+            }
+        }
+
+        public List<ConnectionHistoryEntry> ReadAllConnectionHistory()
+        {
+            const int PageSize = 1000;
+            var all = new List<ConnectionHistoryEntry>();
+            int offset = 0;
+
+            while (true)
+            {
+                var resp = Endpoint.QueueMessage(TwMessageReadConnectionHistory.CreateRequest(offset, PageSize)).Response;
+                if (resp is not TwMessageReadConnectionHistory page)
+                    break;
+
+                if (page.Entries.Length > 0)
+                    all.AddRange(page.Entries);
+
+                offset += page.Entries.Length;
+                if ((page.Entries.Length < PageSize) || (offset >= page.TotalCount))
+                    break;
+            }
+
+            return all;
+        }
+
+        public MessageType AddConnectionHistory(ConnectionHistoryEntry[] entries)
+        {
+            if (entries.Length == 0)
+                return MessageType.ADD_CONNECTION_HISTORY;
+
+            return Endpoint.QueueMessage(TwMessageAddConnectionHistory.CreateRequest(entries)).Response.Type;
+        }
+
+        public MessageType DeleteConnectionHistory(Guid[] ids)
+        {
+            if (ids.Length == 0)
+                return MessageType.DELETE_CONNECTION_HISTORY;
+
+            return Endpoint.QueueMessage(TwMessageDeleteConnectionHistory.CreateRequest(ids)).Response.Type;
+        }
+
+        public MessageType ClearConnectionHistory()
+        {
+            return Endpoint.QueueMessage(TwMessageSimple.CreateRequest(MessageType.CLEAR_CONNECTION_HISTORY)).Response.Type;
         }
     }
 }
