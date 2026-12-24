@@ -96,6 +96,7 @@ namespace pylorak.TinyWall
         private readonly Engine WfpEngine;
         private readonly Engine WfpOptionsEngine;
         private NetEventSubscription? WfpNetEventSubscription = null;
+        private WindowsFirewall? WinDefFirewall;
 
         private HashSet<IpAddrMask> LocalSubnetAddreses = new();
         private HashSet<IpAddrMask> GatewayAddresses = new();
@@ -104,7 +105,7 @@ namespace pylorak.TinyWall
         private readonly FilterConditionList GatewayFilterConditions = new();
         private readonly FilterConditionList DnsFilterConditions = new();
 
-        private bool FirewallModeBlockAllOrDisabled => (VisibleState.Mode == FirewallMode.BlockAll) || (VisibleState.Mode == FirewallMode.Disabled);
+        private bool FirewallModeBlockAllOrDisabled => (VisibleState.Mode == FirewallMode.BlockAll) || (VisibleState.Mode == FirewallMode.Disabled) || (VisibleState.Mode == FirewallMode.WindowsFirewall);
 
         private void CreateDefaultRules(List<RuleDef> rules)
         {
@@ -356,19 +357,25 @@ namespace pylorak.TinyWall
             LastRuleReloadTime = DateTime.Now;
             PathMapper.Instance.RebuildCache();
 
+            bool useWindowsFirewall = (VisibleState.Mode == FirewallMode.WindowsFirewall);
+            WinDefFirewall?.SetBypassWindowsFirewall(!useWindowsFirewall);
+
             var rules = new List<RuleDef>();
             bool processMonitoringRequired = false;
-            lock (InheritanceGuard)
-            lock (WildcardGuard)
+            if (!useWindowsFirewall)
             {
-                UserSubjectExes.Clear();
-                WildcardTemplates.Clear();
-                WildcardScanCache.Clear();
-                ChildInheritanceTemplates.Clear();
-                ChildInheritanceTriggeredRelations.Clear();
-                CreateDefaultRules(rules);
-                CreateInheritedRulesForRunningProcesses(rules);
-                processMonitoringRequired = ChildInheritanceTemplates.Count > 0;
+                lock (InheritanceGuard)
+                lock (WildcardGuard)
+                {
+                    UserSubjectExes.Clear();
+                    WildcardTemplates.Clear();
+                    WildcardScanCache.Clear();
+                    ChildInheritanceTemplates.Clear();
+                    ChildInheritanceTriggeredRelations.Clear();
+                    CreateDefaultRules(rules);
+                    CreateInheritedRulesForRunningProcesses(rules);
+                    processMonitoringRequired = ChildInheritanceTemplates.Count > 0;
+                }
             }
 
             timer.NewSubTask("WFP transaction acquire");
@@ -378,39 +385,42 @@ namespace pylorak.TinyWall
                 // Remove all existing WFP objects
                 DeleteWfpObjects(WfpEngine, true);
 
-                // Install provider
-                var provider = new FWPM_PROVIDER0();
-                provider.displayData.name = "Karoly Pados";
-                provider.displayData.description = "TinyWall Provider";
-                provider.serviceName = SelfHosted ? null! : TinyWallService.SERVICE_NAME;
-                provider.flags = SelfHosted ? 0 : FWPM_PROVIDER_FLAGS.FWPM_PROVIDER_FLAG_PERSISTENT;
-                provider.providerKey = TINYWALL_PROVIDER_KEY;
-                var providerKey = WfpEngine.RegisterProvider(ref provider);
-                Debug.Assert(TINYWALL_PROVIDER_KEY == providerKey);
-
-                // Install sublayers
-                var layerKeys = (LayerKeyEnum[])Enum.GetValues(typeof(LayerKeyEnum));
-                foreach (var layer in layerKeys)
+                if (!useWindowsFirewall)
                 {
-                    var slKey = GetSublayerKey(layer);
-                    using var wfpSublayer = new Sublayer($"TinyWall Sublayer for {layer}");
-                    wfpSublayer.Weight = ushort.MaxValue >> 4;
-                    wfpSublayer.SublayerKey = slKey;
-                    wfpSublayer.ProviderKey = TINYWALL_PROVIDER_KEY;
-                    wfpSublayer.Flags = SelfHosted ? 0 : FWPM_SUBLAYER_FLAGS.FWPM_SUBLAYER_FLAG_PERSISTENT;
-                    WfpEngine.RegisterSublayer(wfpSublayer);
-                }
+                    // Install provider
+                    var provider = new FWPM_PROVIDER0();
+                    provider.displayData.name = "Karoly Pados";
+                    provider.displayData.description = "TinyWall Provider";
+                    provider.serviceName = SelfHosted ? null! : TinyWallService.SERVICE_NAME;
+                    provider.flags = SelfHosted ? 0 : FWPM_PROVIDER_FLAGS.FWPM_PROVIDER_FLAG_PERSISTENT;
+                    provider.providerKey = TINYWALL_PROVIDER_KEY;
+                    var providerKey = WfpEngine.RegisterProvider(ref provider);
+                    Debug.Assert(TINYWALL_PROVIDER_KEY == providerKey);
 
-                // Add standard protections
-                if (VisibleState.Mode != FirewallMode.Disabled)
-                {
-                    bool enableWsl2 = (VisibleState.Mode != FirewallMode.BlockAll) && ActiveConfig.Service.ActiveProfile.HasSpecialException("WSL_2");
-                    InstallWsl2Filters(enableWsl2, fltCatTrx.Dictionary);
-                    InstallPortScanProtection(fltCatTrx.Dictionary);
-                    InstallRawSocketBlocks(fltCatTrx.Dictionary);
-                }
+                    // Install sublayers
+                    var layerKeys = (LayerKeyEnum[])Enum.GetValues(typeof(LayerKeyEnum));
+                    foreach (var layer in layerKeys)
+                    {
+                        var slKey = GetSublayerKey(layer);
+                        using var wfpSublayer = new Sublayer($"TinyWall Sublayer for {layer}");
+                        wfpSublayer.Weight = ushort.MaxValue >> 4;
+                        wfpSublayer.SublayerKey = slKey;
+                        wfpSublayer.ProviderKey = TINYWALL_PROVIDER_KEY;
+                        wfpSublayer.Flags = SelfHosted ? 0 : FWPM_SUBLAYER_FLAGS.FWPM_SUBLAYER_FLAG_PERSISTENT;
+                        WfpEngine.RegisterSublayer(wfpSublayer);
+                    }
 
-                InstallRules(rules, false, fltCatTrx.Dictionary);
+                    // Add standard protections
+                    if (VisibleState.Mode != FirewallMode.Disabled)
+                    {
+                        bool enableWsl2 = (VisibleState.Mode != FirewallMode.BlockAll) && ActiveConfig.Service.ActiveProfile.HasSpecialException("WSL_2");
+                        InstallWsl2Filters(enableWsl2, fltCatTrx.Dictionary);
+                        InstallPortScanProtection(fltCatTrx.Dictionary);
+                        InstallRawSocketBlocks(fltCatTrx.Dictionary);
+                    }
+
+                    InstallRules(rules, false, fltCatTrx.Dictionary);
+                }
 
                 timer.NewSubTask("WFP transaction commit");
                 wfpTrx.Commit();
@@ -1443,6 +1453,7 @@ namespace pylorak.TinyWall
                         VisibleState.Mode = newMode;
                         if ((ActiveConfig.Service.StartupMode != VisibleState.Mode) &&
                             (VisibleState.Mode != FirewallMode.Disabled) &&
+                            (VisibleState.Mode != FirewallMode.WindowsFirewall) &&
                             (VisibleState.Mode != FirewallMode.Learning))
                         {
                             ActiveConfig.Service.StartupMode = VisibleState.Mode;
@@ -1813,7 +1824,10 @@ namespace pylorak.TinyWall
             AppPaths.EmptyFolder(AppPaths.PrivateTemp, false);
 
             using var timer = new HierarchicalStopwatch("Service Run()");
-            using var WinDefFirewall = new WindowsFirewall();
+            using var winDefFirewall = new WindowsFirewall();
+            WinDefFirewall = winDefFirewall;
+            try
+            {
             using var NetworkInterfaceWatcher = new IpInterfaceWatcher();
             using var DisplayOffSubscription = (service.ServiceHandle != IntPtr.Zero)
                 ? SafeHandlePowerSettingNotification.Create(service.ServiceHandle, PowerSetting.GUID_CONSOLE_DISPLAY_STATE, DeviceNotifFlags.DEVICE_NOTIFY_SERVICE_HANDLE)
@@ -1870,6 +1884,11 @@ namespace pylorak.TinyWall
 
             WfpNetEventSubscription?.Dispose();
             WfpNetEventSubscription = null;
+            }
+            finally
+            {
+                WinDefFirewall = null;
+            }
         }
 
         private void ProcessStartWatcher_EventArrived(object sender, EventArrivedEventArgs e)

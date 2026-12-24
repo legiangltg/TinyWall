@@ -13,6 +13,7 @@ namespace pylorak.TinyWall
         AllowOutgoing,
         Disabled,
         Learning,
+        WindowsFirewall,
         Unknown = 100
     }
 

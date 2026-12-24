@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Diagnostics.Eventing.Reader;
 using NetFwTypeLib;
@@ -9,6 +9,7 @@ namespace pylorak.TinyWall
     class WindowsFirewall : Disposable
     {
         private readonly EventLogWatcher? WFEventWatcher;
+        private volatile bool BypassActive = true;
 
         // This is a list of apps that are allowed to change firewall rules
         private static readonly string[] WhitelistedApps = new string[]
@@ -37,8 +38,14 @@ namespace pylorak.TinyWall
             }
         }
 
-        private static void WFEventWatcher_EventRecordWritten(object? sender, EventRecordWrittenEventArgs e)
+        private void WFEventWatcher_EventRecordWritten(object? sender, EventRecordWrittenEventArgs e)
         {
+            if (!BypassActive)
+            {
+                e.EventRecord?.Dispose();
+                return;
+            }
+
             try
             {
                 int propidx = -1;
@@ -85,7 +92,34 @@ namespace pylorak.TinyWall
                 e.EventRecord?.Dispose();
             }
 
+            if (!BypassActive)
+                return;
+
             DisableMpsSvc();
+        }
+
+        public void SetBypassWindowsFirewall(bool bypass)
+        {
+            if (BypassActive == bypass)
+                return;
+
+            BypassActive = bypass;
+            if (bypass)
+            {
+                DisableMpsSvc();
+                if (WFEventWatcher != null)
+                {
+                    try { WFEventWatcher.Enabled = true; } catch { }
+                }
+            }
+            else
+            {
+                if (WFEventWatcher != null)
+                {
+                    try { WFEventWatcher.Enabled = false; } catch { }
+                }
+                RestoreMpsSvc();
+            }
         }
 
         protected override void Dispose(bool disposing)

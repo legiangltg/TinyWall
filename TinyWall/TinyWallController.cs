@@ -37,6 +37,7 @@ namespace pylorak.TinyWall
         private Hotkey? HotKeyWhitelistWindow;
 
         private readonly CmdLineArgs StartupOpts;
+        private readonly ToolStripMenuItem mnuModeWindowsFirewall;
 
         private bool m_Locked;
         private bool Locked
@@ -85,6 +86,11 @@ namespace pylorak.TinyWall
             mnuHistory.Click += mnuHistory_Click;
             int connIdx = TrayMenu.Items.IndexOf(mnuConnections);
             TrayMenu.Items.Insert((connIdx >= 0) ? (connIdx + 1) : 5, mnuHistory);
+
+            mnuModeWindowsFirewall = new ToolStripMenuItem("Disable Tinywall (Restore Default Firewall)", Resources.Icons.shield_grey_small.ToBitmap());
+            mnuModeWindowsFirewall.Click += mnuModeWindowsFirewall_Click;
+            int disabledModeIdx = mnuMode.DropDownItems.IndexOf(mnuModeDisabled);
+            mnuMode.DropDownItems.Insert((disabledModeIdx >= 0) ? (disabledModeIdx + 1) : mnuMode.DropDownItems.Count, mnuModeWindowsFirewall);
 
             Utils.SetRightToLeft(TrayMenu);
             MouseInterceptor.MouseLButtonDown += new MouseInterceptor.MouseHookLButtonDown(MouseInterceptor_MouseLButtonDown);
@@ -305,6 +311,12 @@ namespace pylorak.TinyWall
                     FirewallModeName = Resources.Messages.FirewallModeDisabled;
                     break;
 
+                case FirewallMode.WindowsFirewall:
+                    Tray.Icon = Resources.Icons.shield_grey_small;
+                    mnuMode.Image = mnuModeWindowsFirewall.Image;
+                    FirewallModeName = "Disabled (Default Firewall)";
+                    break;
+
                 case FirewallMode.Learning:
                     Tray.Icon = Resources.Icons.shield_blue_small;
                     mnuMode.Image = mnuModeLearn.Image;
@@ -337,6 +349,7 @@ namespace pylorak.TinyWall
                 FirewallMode.AllowOutgoing => Resources.Messages.TheFirewallIsNowAllowsOutgoingConnections,
                 FirewallMode.BlockAll => Resources.Messages.TheFirewallIsNowBlockingAllInAndOut,
                 FirewallMode.Disabled => Resources.Messages.TheFirewallIsNowDisabled,
+                FirewallMode.WindowsFirewall => "Tinywall is now disabled. Default Windows Firewall is restored.",
                 FirewallMode.Learning => Resources.Messages.TheFirewallIsNowLearning,
                 _ => string.Empty
             };
@@ -359,6 +372,15 @@ namespace pylorak.TinyWall
                 return;
 
             SetMode(FirewallMode.Disabled);
+            UpdateDisplay();
+        }
+
+        private void mnuModeWindowsFirewall_Click(object? sender, EventArgs e)
+        {
+            if (!EnsureUnlockedServer())
+                return;
+
+            SetMode(FirewallMode.WindowsFirewall);
             UpdateDisplay();
         }
 
