@@ -38,6 +38,7 @@ namespace pylorak.TinyWall
 
         private readonly CmdLineArgs StartupOpts;
         private readonly ToolStripMenuItem mnuModeWindowsFirewall;
+        private readonly ToolStripMenuItem mnuLanManager;
 
         private bool m_Locked;
         private bool Locked
@@ -91,6 +92,11 @@ namespace pylorak.TinyWall
             mnuModeWindowsFirewall.Click += mnuModeWindowsFirewall_Click;
             int disabledModeIdx = mnuMode.DropDownItems.IndexOf(mnuModeDisabled);
             mnuMode.DropDownItems.Insert((disabledModeIdx >= 0) ? (disabledModeIdx + 1) : mnuMode.DropDownItems.Count, mnuModeWindowsFirewall);
+
+            mnuLanManager = new ToolStripMenuItem("LAN Manager...", Resources.Icons.network_drive_small);
+            mnuLanManager.Click += mnuLanManager_Click;
+            int lanIdx = TrayMenu.Items.IndexOf(mnuAllowLocalSubnet);
+            TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 1) : 8, mnuLanManager);
 
             Utils.SetRightToLeft(TrayMenu);
             MouseInterceptor.MouseLButtonDown += new MouseInterceptor.MouseHookLButtonDown(MouseInterceptor_MouseLButtonDown);
@@ -989,6 +995,29 @@ namespace pylorak.TinyWall
         private void mnuHistory_Click(object? sender, EventArgs e)
         {
             ShowConnectionHistory();
+        }
+
+        private void mnuLanManager_Click(object? sender, EventArgs e)
+        {
+            ShowLanManager();
+        }
+
+        internal void ShowLanManager()
+        {
+            if (FlashIfOpen(typeof(LanManagerForm)))
+                return;
+
+            using var lf = new LanManagerForm(this);
+            try
+            {
+                ActiveForms.Add(lf);
+                lf.ShowDialog();
+            }
+            finally
+            {
+                ActiveForms.Remove(lf);
+                UpdateDisplay();
+            }
         }
 
         internal void ShowConnectionHistory()

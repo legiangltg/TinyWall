@@ -49,6 +49,9 @@ namespace pylorak.TinyWall
         public List<ScheduledRule> ScheduledRules { get; set; } = new List<ScheduledRule>();
 
         [DataMember(EmitDefaultValue = false)]
+        public List<LanIpRule> LanRules { get; set; } = new List<LanIpRule>();
+
+        [DataMember(EmitDefaultValue = false)]
         public bool DisplayOffBlock { get; set; } = false;
 
         public ServerProfileConfiguration()

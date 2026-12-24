@@ -27,8 +27,10 @@ namespace pylorak.TinyWall
             RawSocketBlock = 7000000,
             ScheduledBlock = 6500000,
             ScheduledPermit = 6400000,
+            LanBlock = 6200000,
             UserBlock = 6000000,
             UserPermit = 5000000,
+            LanPermit = 4500000,
             DefaultPermit = 4000000,
             DefaultBlock = 3000000,
         }
@@ -224,7 +226,48 @@ namespace pylorak.TinyWall
                         (ulong)FilterWeights.ScheduledPermit,
                         (ulong)FilterWeights.ScheduledBlock);
                 }
+
+                // Apply custom LAN IP In/Out rules
+                foreach (var lanRule in ActiveConfig.Service.ActiveProfile.LanRules)
+                {
+                    if (!lanRule.Enabled || string.IsNullOrWhiteSpace(lanRule.Address))
+                        continue;
+
+                    AddLanDirectionRule(rules, lanRule, RuleDirection.In, lanRule.InboundAction, lanRule.InboundPorts);
+                    AddLanDirectionRule(rules, lanRule, RuleDirection.Out, lanRule.OutboundAction, lanRule.OutboundPorts);
+                }
             }
+        }
+
+        private static void AddLanDirectionRule(List<RuleDef> rules, LanIpRule lanRule, RuleDirection direction, LanRuleAction action, string ports)
+        {
+            if (action == LanRuleAction.Default)
+                return;
+
+            RuleAction ruleAction = (action == LanRuleAction.Allow) ? RuleAction.Allow : RuleAction.Block;
+            ulong weight = (action == LanRuleAction.Allow) ? (ulong)FilterWeights.LanPermit : (ulong)FilterWeights.LanBlock;
+            var def = new RuleDef(
+                lanRule.Id,
+                FilterGroup.User,
+                $"LAN {direction} ({lanRule.Address})",
+                GlobalSubject.Instance,
+                ruleAction,
+                direction,
+                lanRule.Protocol,
+                weight)
+            {
+                RemoteAddresses = lanRule.Address
+            };
+
+            if (LanIpRule.SupportsPorts(lanRule.Protocol) && !string.IsNullOrWhiteSpace(ports))
+            {
+                if (direction == RuleDirection.In)
+                    def.LocalPorts = ports;
+                else
+                    def.RemotePorts = ports;
+            }
+
+            rules.Add(def);
         }
 
         private void CreateInheritedRulesForRunningProcesses(List<RuleDef> rules)
@@ -323,7 +366,7 @@ namespace pylorak.TinyWall
                 // Modify all allow-rules to only allow local subnet
                 foreach (var r in rules)
                 {
-                    if (r.Action == RuleAction.Allow)
+                    if ((r.Action == RuleAction.Allow) && (r.Name == null || !r.Name.StartsWith("LAN ", StringComparison.Ordinal)))
                     {
                         r.RemoteAddresses = RuleDef.LOCALSUBNET_ID;
                     }

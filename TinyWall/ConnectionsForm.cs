@@ -54,17 +54,47 @@ namespace pylorak.TinyWall
                 IconList.Images.IndexOfKey(TEMP_STORE_ICON_KEY)
             );
 
-            this.MinimumSize = new Size(1010, 340);
+            this.MinimumSize = new Size(1060, 340);
 
             var mnuSchedule = new ToolStripMenuItem("Schedule Block / Unblock...", Resources.Icons.firewall.ToBitmap());
             mnuSchedule.Click += mnuSchedule_Click;
             int unblockIdx = contextMenuStrip1.Items.IndexOf(mnuUnblock);
             contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 1) : 1, mnuSchedule);
+
+            var mnuConfigureLanIp = new ToolStripMenuItem("Configure LAN IP In/Out...", Resources.Icons.network_drive_small);
+            mnuConfigureLanIp.Click += mnuConfigureLanIp_Click;
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 2) : 2, mnuConfigureLanIp);
+
             contextMenuStrip1.Opening += (_, _) =>
             {
-                bool canSchedule = (list.SelectedIndices.Count == 1) && !string.IsNullOrEmpty(((ProcessInfo)list.SelectedItems[0].Tag).Path);
+                bool singleSel = (list.SelectedIndices.Count == 1);
+                bool canSchedule = singleSel && !string.IsNullOrEmpty(((ProcessInfo)list.SelectedItems[0].Tag).Path);
                 mnuSchedule.Enabled = canSchedule;
+
+                bool canLanIp = false;
+                if (singleSel)
+                {
+                    string remoteAddr = list.SelectedItems[0].SubItems[6].Text;
+                    if (IPAddress.TryParse(remoteAddr, out IPAddress? ip)
+                        && !ip.Equals(IPAddress.Any)
+                        && !ip.Equals(IPAddress.IPv6Any)
+                        && !IPAddress.IsLoopback(ip))
+                    {
+                        canLanIp = true;
+                    }
+                }
+                mnuConfigureLanIp.Enabled = canLanIp;
             };
+
+            var btnLanManager = new Button
+            {
+                Text = "LAN Manager...",
+                Size = new Size(102, btnRefresh.Height),
+                Location = new Point(btnRefresh.Left - 308, btnRefresh.Top),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnLanManager.Click += (_, _) => Controller.ShowLanManager();
 
             var btnSchedules = new Button
             {
@@ -90,6 +120,7 @@ namespace pylorak.TinyWall
             };
             btnHistory.Click += (_, _) => Controller.ShowConnectionHistory();
 
+            this.Controls.Add(btnLanManager);
             this.Controls.Add(btnSchedules);
             this.Controls.Add(btnHistory);
         }
@@ -595,6 +626,40 @@ namespace pylorak.TinyWall
             {
                 try { GlobalInstances.Controller.AddConnectionHistory(closedHistory.ToArray()); }
                 catch { }
+            }
+        }
+
+        private void mnuConfigureLanIp_Click(object? sender, EventArgs e)
+        {
+            if (list.SelectedItems.Count != 1)
+                return;
+
+            if (!Controller.EnsureUnlockedServer())
+                return;
+
+            string remoteAddr = list.SelectedItems[0].SubItems[6].Text.Trim();
+            if (!LanIpRule.TryNormalizeAddress(remoteAddr, out string normalizedAddr))
+                return;
+
+            var existing = ActiveConfig.Service.ActiveProfile.LanRules
+                .Find(r => string.Equals(r.Address, normalizedAddr, StringComparison.OrdinalIgnoreCase));
+
+            var template = existing ?? new LanIpRule(normalizedAddr)
+            {
+                InboundAction = LanRuleAction.Default,
+                OutboundAction = LanRuleAction.Allow
+            };
+
+            using var dlg = new LanRuleForm(template);
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+            {
+                var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                int idx = confCopy.ActiveProfile.LanRules.FindIndex(r => r.Id == dlg.Rule.Id);
+                if (idx >= 0)
+                    confCopy.ActiveProfile.LanRules[idx] = dlg.Rule;
+                else
+                    confCopy.ActiveProfile.LanRules.Add(dlg.Rule);
+                Controller.ApplyFirewallSettings(confCopy);
             }
         }
 

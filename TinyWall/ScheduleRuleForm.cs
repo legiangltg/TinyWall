@@ -27,7 +27,22 @@ namespace pylorak.TinyWall
 
         internal ScheduleRuleForm(ScheduledRule rule, bool allowChangeTarget)
         {
-            Rule = Utils.DeepClone(rule);
+            Rule = (rule.Subject is InvalidSubject)
+                ? new ScheduledRule
+                {
+                    Id = rule.Id,
+                    Enabled = rule.Enabled,
+                    Subject = InvalidSubject.Instance,
+                    Action = rule.Action,
+                    Kind = rule.Kind,
+                    OutsideBehavior = rule.OutsideBehavior,
+                    StartDateTime = rule.StartDateTime,
+                    EndDateTime = rule.EndDateTime,
+                    DaysOfWeekMask = rule.DaysOfWeekMask,
+                    StartSecondsOfDay = rule.StartSecondsOfDay,
+                    EndSecondsOfDay = rule.EndSecondsOfDay
+                }
+                : Utils.DeepClone(rule);
 
             this.Text = "Schedule Block / Unblock - TinyWall";
             this.Icon = Resources.Icons.firewall;

@@ -56,6 +56,7 @@ namespace pylorak.TinyWall
     [JsonSerializable(typeof(RuleListPolicy))]
     [JsonSerializable(typeof(FirewallExceptionV3))]
     [JsonSerializable(typeof(ScheduledRule))]
+    [JsonSerializable(typeof(LanIpRule))]
     [JsonSerializable(typeof(ConnectionHistoryEntry))]
     [JsonSerializable(typeof(ServerConfiguration))]
     [JsonSerializable(typeof(ControllerSettings))]
