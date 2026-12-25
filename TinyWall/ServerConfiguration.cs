@@ -14,6 +14,7 @@ namespace pylorak.TinyWall
         Disabled,
         Learning,
         WindowsFirewall,
+        LanOnly,
         Unknown = 100
     }
 
@@ -172,6 +173,10 @@ namespace pylorak.TinyWall
 
         public void Normalize()
         {
+            SpecialExceptions ??= new List<string>();
+            AppExceptions ??= new List<FirewallExceptionV3>();
+            ScheduledRules ??= new List<ScheduledRule>();
+            LanRules ??= new List<LanIpRule>();
             DedupExceptions(AppExceptions);
         } // method
 
@@ -220,9 +225,13 @@ namespace pylorak.TinyWall
     [DataContract(Namespace = "TinyWall")]
     public sealed class ServerConfiguration : ISerializable<ServerConfiguration>
     {
+        public const string DEFAULT_FIRST_RUN_REMOTE_PORTS = "3389,15973";
+
         public int ConfigVersion { get; set; } = 1;
 
         // Machine settings
+        [DataMember]
+        public bool FirstRunPortsPrompted { get; set; } = false;
         [DataMember(EmitDefaultValue = false)]
         public BlockListSettings Blocklists { get; set; } = new BlockListSettings();
 
@@ -233,10 +242,19 @@ namespace pylorak.TinyWall
         public bool AutoUpdateCheck { get; set; } = true;
 
         [DataMember(EmitDefaultValue = false)]
+        public bool EnableExeHashGuard { get; set; } = false;
+
+        [DataMember(EmitDefaultValue = false)]
         public FirewallMode StartupMode { get; set; } = FirewallMode.Normal;
 
         [DataMember(EmitDefaultValue = false)]
         public List<ServerProfileConfiguration> Profiles { get; set; } = new List<ServerProfileConfiguration>();
+
+        [DataMember(EmitDefaultValue = false)]
+        public bool AutoSwitchProfiles { get; set; } = false;
+
+        [DataMember(EmitDefaultValue = false)]
+        public List<NetworkProfileRule> NetworkProfileRules { get; set; } = new List<NetworkProfileRule>();
 
         private string _ActiveProfileName = string.Empty;
 
@@ -304,10 +322,21 @@ namespace pylorak.TinyWall
 
         public void Normalize()
         {
+            Blocklists ??= new BlockListSettings();
+            Profiles ??= new List<ServerProfileConfiguration>();
+            NetworkProfileRules ??= new List<NetworkProfileRule>();
             foreach (ServerProfileConfiguration profile in Profiles)
             {
                 profile.Normalize();
             }
+        }
+
+        [OnDeserialized]
+        private void OnDeserialized(StreamingContext sc)
+        {
+            Blocklists ??= new BlockListSettings();
+            Profiles ??= new List<ServerProfileConfiguration>();
+            NetworkProfileRules ??= new List<NetworkProfileRule>();
         }
 
         public JsonTypeInfo<ServerConfiguration> GetJsonTypeInfo()

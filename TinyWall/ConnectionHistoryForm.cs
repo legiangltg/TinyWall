@@ -23,6 +23,8 @@ namespace pylorak.TinyWall
         private readonly CheckBox chkShowLocal;
         private readonly TextBox txtSearch;
         private readonly Label lblStatus;
+        private readonly Button btnStats;
+        private readonly Button btnExportCsv;
         private readonly Button btnDeleteSelected;
         private readonly Button btnClearAll;
         private readonly Button btnRefresh;
@@ -39,24 +41,24 @@ namespace pylorak.TinyWall
         {
             Controller = controller;
 
-            this.Text = "Connection History - TinyWall";
+            this.Text = Utils.T("Connection History - TinyWall", "Lịch sử kết nối - TinyWall");
             this.Icon = Resources.Icons.firewall;
             this.StartPosition = FormStartPosition.CenterScreen;
             this.ClientSize = new Size(1120, 540);
-            this.MinimumSize = new Size(760, 380);
+            this.MinimumSize = new Size(840, 380);
             this.KeyPreview = true;
             Utils.SetRightToLeft(this);
 
             ctxMenu = new ContextMenuStrip();
-            var mnuDelete = new ToolStripMenuItem("Delete selected", Resources.Icons.remove);
+            var mnuDelete = new ToolStripMenuItem(Utils.T("Delete selected", "Xóa mục đã chọn"), Resources.Icons.remove);
             mnuDelete.Click += (_, _) => DeleteSelected();
-            var mnuCopyRemote = new ToolStripMenuItem("Copy remote address", Resources.Icons.copy);
+            var mnuCopyRemote = new ToolStripMenuItem(Utils.T("Copy remote address", "Sao chép địa chỉ đích"), Resources.Icons.copy);
             mnuCopyRemote.Click += (_, _) => CopyFirstSelected(e => e.RemoteAddress);
-            var mnuCopyPath = new ToolStripMenuItem("Copy path", Resources.Icons.copy);
+            var mnuCopyPath = new ToolStripMenuItem(Utils.T("Copy path", "Sao chép đường dẫn"), Resources.Icons.copy);
             mnuCopyPath.Click += (_, _) => CopyFirstSelected(e => e.AppPath);
-            var mnuCopyCmd = new ToolStripMenuItem("Copy command line", Resources.Icons.copy);
+            var mnuCopyCmd = new ToolStripMenuItem(Utils.T("Copy command line", "Sao chép dòng lệnh"), Resources.Icons.copy);
             mnuCopyCmd.Click += (_, _) => CopyFirstSelected(e => e.CommandLine);
-            var mnuOpenFolder = new ToolStripMenuItem("Open folder", Resources.Icons.open_folder);
+            var mnuOpenFolder = new ToolStripMenuItem(Utils.T("Open folder", "Mở thư mục"), Resources.Icons.open_folder);
             mnuOpenFolder.Click += (_, _) => OpenFirstSelectedFolder();
             ctxMenu.Items.AddRange(new ToolStripItem[] { mnuDelete, new ToolStripSeparator(), mnuCopyRemote, mnuCopyPath, mnuCopyCmd, mnuOpenFolder });
 
@@ -74,20 +76,20 @@ namespace pylorak.TinyWall
                 ShowItemToolTips = true,
                 ContextMenuStrip = ctxMenu
             };
-            AddColumn("colHistTimestamp", "Timestamp", 142);
-            AddColumn("colHistEvent", "Event", 75);
-            AddColumn("colHistProcess", "Process (id)", 135);
-            AddColumn("colHistService", "Service", 105);
-            AddColumn("colHistProtocol", "Protocol", 65);
-            AddColumn("colHistSrcPort", "Local port", 70);
-            AddColumn("colHistLocalAddress", "Local address", 130);
-            AddColumn("colHistDstPort", "Remote port", 75);
-            AddColumn("colHistRemoteAddress", "Remote address", 135);
-            AddColumn("colHistNetwork", "Network", 80);
-            AddColumn("colHistDirection", "Direction", 65);
-            AddColumn("colHistReason", "Reason", 155);
-            AddColumn("colHistUserName", "Username", 135);
-            AddColumn("colHistCommandLine", "Command line", 240);
+            AddColumn("colHistTimestamp", Utils.T("Timestamp", "Thời gian"), 142);
+            AddColumn("colHistEvent", Utils.T("Event", "Sự kiện"), 75);
+            AddColumn("colHistProcess", Utils.T("Process (id)", "Tiến trình (PID)"), 135);
+            AddColumn("colHistService", Utils.T("Service", "Dịch vụ"), 105);
+            AddColumn("colHistProtocol", Utils.T("Protocol", "Giao thức"), 65);
+            AddColumn("colHistSrcPort", Utils.T("Local port", "Cổng nguồn"), 70);
+            AddColumn("colHistLocalAddress", Utils.T("Local address", "Địa chỉ nguồn"), 130);
+            AddColumn("colHistDstPort", Utils.T("Remote port", "Cổng đích"), 75);
+            AddColumn("colHistRemoteAddress", Utils.T("Remote address", "Địa chỉ đích"), 135);
+            AddColumn("colHistNetwork", Utils.T("Network", "Mạng"), 80);
+            AddColumn("colHistDirection", Utils.T("Direction", "Chiều"), 65);
+            AddColumn("colHistReason", Utils.T("Reason", "Lý do"), 155);
+            AddColumn("colHistUserName", Utils.T("Username", "Người dùng"), 135);
+            AddColumn("colHistCommandLine", Utils.T("Command line", "Dòng lệnh"), 240);
 
             list.RetrieveVirtualItem += List_RetrieveVirtualItem;
             list.ColumnClick += List_ColumnClick;
@@ -112,24 +114,42 @@ namespace pylorak.TinyWall
             };
             Utils.SetDoubleBuffering(list, true);
 
-            chkShowBlocked = new CheckBox { Text = "Show Blocked", Location = new Point(12, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            chkShowClosed = new CheckBox { Text = "Show Closed", Location = new Point(122, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            chkShowInternet = new CheckBox { Text = "Show Internet", Location = new Point(226, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            chkShowLocal = new CheckBox { Text = "Show Local", Location = new Point(332, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            chkShowBlocked = new CheckBox { Text = Utils.T("Show Blocked", "Hiện đã chặn"), Location = new Point(12, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            chkShowClosed = new CheckBox { Text = Utils.T("Show Closed", "Hiện đã đóng"), Location = new Point(122, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            chkShowInternet = new CheckBox { Text = Utils.T("Show Internet", "Hiện Internet"), Location = new Point(226, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            chkShowLocal = new CheckBox { Text = Utils.T("Show Local", "Hiện nội bộ"), Location = new Point(332, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
             chkShowBlocked.CheckedChanged += FilterChanged;
             chkShowClosed.CheckedChanged += FilterChanged;
             chkShowInternet.CheckedChanged += FilterChanged;
             chkShowLocal.CheckedChanged += FilterChanged;
 
-            var lblSearch = new Label { Text = "Search:", Location = new Point(436, 458), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            var lblSearch = new Label { Text = Utils.T("Search:", "Tìm kiếm:"), Location = new Point(436, 458), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
             txtSearch = new TextBox { Location = new Point(490, 454), Width = 250, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
             txtSearch.TextChanged += FilterChanged;
 
-            lblStatus = new Label { Text = "Total: 0", Location = new Point(12, 496), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            lblStatus = new Label { Text = Utils.T("Total: 0", "Tổng: 0"), Location = new Point(12, 496), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+
+            btnStats = new Button
+            {
+                Text = Utils.T("Statistics...", "Thống kê..."),
+                Location = new Point(468, 492),
+                Size = new Size(95, 32),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right
+            };
+            btnStats.Click += (_, _) => Controller.ShowStatistics();
+
+            btnExportCsv = new Button
+            {
+                Text = Utils.T("Export CSV", "Xuất CSV"),
+                Location = new Point(571, 492),
+                Size = new Size(95, 32),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right
+            };
+            btnExportCsv.Click += (_, _) => ExportFilteredCsv();
 
             btnDeleteSelected = new Button
             {
-                Text = "Delete selected",
+                Text = Utils.T("Delete selected", "Xóa đã chọn"),
                 Location = new Point(580, 492),
                 Size = new Size(125, 32),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
@@ -140,7 +160,7 @@ namespace pylorak.TinyWall
 
             btnClearAll = new Button
             {
-                Text = "Clear all",
+                Text = Utils.T("Clear all", "Xóa hết"),
                 Location = new Point(713, 492),
                 Size = new Size(95, 32),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right
@@ -149,7 +169,7 @@ namespace pylorak.TinyWall
 
             btnRefresh = new Button
             {
-                Text = "Refresh",
+                Text = Utils.T("Refresh", "Làm mới"),
                 Location = new Point(816, 492),
                 Size = new Size(95, 32),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right
@@ -158,7 +178,7 @@ namespace pylorak.TinyWall
 
             btnClose = new Button
             {
-                Text = "Close",
+                Text = Utils.T("Close", "Đóng"),
                 Location = new Point(919, 492),
                 Size = new Size(95, 32),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right
@@ -186,7 +206,7 @@ namespace pylorak.TinyWall
             {
                 list, chkShowBlocked, chkShowClosed, chkShowInternet, chkShowLocal,
                 lblSearch, txtSearch, lblStatus,
-                btnDeleteSelected, btnClearAll, btnRefresh, btnClose
+                btnStats, btnExportCsv, btnDeleteSelected, btnClearAll, btnRefresh, btnClose
             });
 
             if (Utils.IsDarkModeActive(ActiveConfig.Controller))
@@ -396,7 +416,9 @@ namespace pylorak.TinyWall
 
         private void UpdateStatusLabel()
         {
-            lblStatus.Text = $"Total: {AllEntries.Count}   |   Showing: {FilteredEntries.Count}   |   Selected: {list.SelectedIndices.Count}";
+            lblStatus.Text = Utils.T(
+                $"Total: {AllEntries.Count}   |   Showing: {FilteredEntries.Count}   |   Selected: {list.SelectedIndices.Count}",
+                $"Tổng: {AllEntries.Count}   |   Đang hiện: {FilteredEntries.Count}   |   Đã chọn: {list.SelectedIndices.Count}");
         }
 
         private void DeleteSelected()
@@ -424,6 +446,37 @@ namespace pylorak.TinyWall
             }
         }
 
+        private void ExportFilteredCsv()
+        {
+            var headers = new List<string>(list.Columns.Count);
+            foreach (ColumnHeader col in list.Columns)
+                headers.Add(col.Text);
+
+            var rows = new List<string[]>(FilteredEntries.Count);
+            foreach (var entry in FilteredEntries)
+            {
+                rows.Add(new[]
+                {
+                    entry.Timestamp.ToString("yyyy/MM/dd HH:mm:ss", CultureInfo.InvariantCulture),
+                    entry.Event.ToString(),
+                    FormatProcessTitle(entry),
+                    entry.Services,
+                    entry.Protocol,
+                    entry.LocalPort.ToString(CultureInfo.InvariantCulture),
+                    entry.LocalAddress,
+                    entry.RemotePort.ToString(CultureInfo.InvariantCulture),
+                    entry.RemoteAddress,
+                    entry.Network,
+                    entry.Direction,
+                    entry.Reason,
+                    entry.UserName,
+                    entry.CommandLine
+                });
+            }
+
+            CsvExportHelper.ExportWithDialog(this, $"tinywall-history-{DateTime.Now:yyyyMMdd-HHmmss}.csv", headers, rows);
+        }
+
         private void ClearAllHistory()
         {
             if (AllEntries.Count == 0)
@@ -432,7 +485,7 @@ namespace pylorak.TinyWall
             if (!Controller.EnsureUnlockedServer())
                 return;
 
-            if (MessageBox.Show(this, "Are you sure you want to clear all connection history?", Resources.Messages.TinyWall, MessageBoxButtons.YesNo, MessageBoxIcon.Exclamation) != DialogResult.Yes)
+            if (MessageBox.Show(this, Utils.T("Are you sure you want to clear all connection history?", "Bạn có chắc muốn xóa toàn bộ lịch sử kết nối không?"), Resources.Messages.TinyWall, MessageBoxButtons.YesNo, MessageBoxIcon.Exclamation) != DialogResult.Yes)
                 return;
 
             var resp = GlobalInstances.Controller.ClearConnectionHistory();

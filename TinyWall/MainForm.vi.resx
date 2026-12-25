@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="metadata">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" />
+              </xsd:sequence>
+              <xsd:attribute name="name" use="required" type="xsd:string" />
+              <xsd:attribute name="type" type="xsd:string" />
+              <xsd:attribute name="mimetype" type="xsd:string" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="assembly">
+            <xsd:complexType>
+              <xsd:attribute name="alias" type="xsd:string" />
+              <xsd:attribute name="name" type="xsd:string" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Tray.Text" xml:space="preserve">
+    <value>TinyWall</value>
+  </data>
+  <data name="mnuTrafficRate.Text" xml:space="preserve">
+    <value>&lt;Lưu lượng mạng&gt;</value>
+  </data>
+  <data name="mnuModeNormal.Text" xml:space="preserve">
+    <value>Bảo vệ bình thường</value>
+  </data>
+  <data name="mnuModeBlockAll.Text" xml:space="preserve">
+    <value>Chặn tất cả (Vào &amp; Ra)</value>
+  </data>
+  <data name="mnuModeAllowOutgoing.Text" xml:space="preserve">
+    <value>Cho phép Ra (Chặn Vào)</value>
+  </data>
+  <data name="mnuModeDisabled.Text" xml:space="preserve">
+    <value>Tắt tường lửa</value>
+  </data>
+  <data name="mnuModeLearn.Text" xml:space="preserve">
+    <value>Tự động học</value>
+  </data>
+  <data name="mnuMode.Text" xml:space="preserve">
+    <value>Đổi chế độ</value>
+  </data>
+  <data name="mnuManage.Text" xml:space="preserve">
+    <value>Cài đặt</value>
+  </data>
+  <data name="mnuConnections.Text" xml:space="preserve">
+    <value>Hiển thị kết nối</value>
+  </data>
+  <data name="mnuLock.Text" xml:space="preserve">
+    <value>Khóa</value>
+  </data>
+  <data name="mnuElevate.Text" xml:space="preserve">
+    <value>Chạy quyền Admin</value>
+  </data>
+  <data name="mnuAllowLocalSubnet.Text" xml:space="preserve">
+    <value>Mở khóa mạng LAN (Vào &amp; Ra)</value>
+  </data>
+  <data name="mnuEnableHostsBlocklist.Text" xml:space="preserve">
+    <value>Chặn thêm từ Blocklists (Vào &amp; Ra)</value>
+  </data>
+  <data name="mnuWhitelistByExecutable.Text" xml:space="preserve">
+    <value>Cho phép theo file .exe</value>
+  </data>
+  <data name="mnuWhitelistByProcess.Text" xml:space="preserve">
+    <value>Cho phép theo tiến trình</value>
+  </data>
+  <data name="mnuWhitelistByWindow.Text" xml:space="preserve">
+    <value>Cho phép theo cửa sổ</value>
+  </data>
+  <data name="mnuQuit.Text" xml:space="preserve">
+    <value>Thoát</value>
+  </data>
+  <data name="ofd.Filter" xml:space="preserve">
+    <value>Tất cả tệp|*.*</value>
+  </data>
+  <data name="$this.Text" xml:space="preserve">
+    <value>Điều khiển TinyWall</value>
+  </data>
+</root>

@@ -732,6 +732,12 @@ namespace pylorak.TinyWall
             return (a != null) && a.Equals(b, StringComparison.InvariantCultureIgnoreCase);
         }
 
+        internal static bool IsVietnameseUi
+            => System.Threading.Thread.CurrentThread.CurrentUICulture.TwoLetterISOLanguageName.Equals("vi", StringComparison.OrdinalIgnoreCase);
+
+        internal static string T(string en, string vi)
+            => IsVietnameseUi ? vi : en;
+
         internal static uint GetValidParentPid(uint pid, Dictionary<uint, pylorak.Windows.ProcessSnapshotEntry> procMap)
         {
             if ((pid == 0) || !procMap.TryGetValue(pid, out var child))

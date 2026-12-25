@@ -40,7 +40,7 @@ namespace pylorak.TinyWall
         {
             Rule = Utils.DeepClone(rule);
 
-            this.Text = "LAN IP Rule - TinyWall";
+            this.Text = Utils.T("LAN IP Rule - TinyWall", "Quy tắc IP mạng LAN - TinyWall");
             this.Icon = Resources.Icons.firewall;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
@@ -50,7 +50,7 @@ namespace pylorak.TinyWall
             Utils.SetRightToLeft(this);
 
             int y = 14;
-            var lblAddress = new Label { Text = "IP / Subnet:", Location = new Point(14, y + 3), AutoSize = true };
+            var lblAddress = new Label { Text = Utils.T("IP / Subnet:", "IP / Dải mạng:"), Location = new Point(14, y + 3), AutoSize = true };
             txtAddress = new TextBox
             {
                 Location = new Point(115, y),
@@ -59,7 +59,7 @@ namespace pylorak.TinyWall
             };
             btnPickAddress = new Button
             {
-                Text = "Select...",
+                Text = Utils.T("Select...", "Chọn..."),
                 Location = new Point(409, y - 1),
                 Size = new Size(86, 24)
             };
@@ -68,7 +68,7 @@ namespace pylorak.TinyWall
             y += 26;
             var lblAddrHint = new Label
             {
-                Text = "e.g. 192.168.1.50, 192.168.1.0/24, LocalSubnet, DefaultGateway",
+                Text = Utils.T("e.g. 192.168.1.50, 192.168.1.0/24, LocalSubnet, DefaultGateway", "vd: 192.168.1.50, 192.168.1.0/24, LocalSubnet, DefaultGateway"),
                 Location = new Point(115, y),
                 AutoSize = true
             };
@@ -76,14 +76,14 @@ namespace pylorak.TinyWall
             y += 24;
             chkEnabled = new CheckBox
             {
-                Text = "Enable this LAN rule",
+                Text = Utils.T("Enable this LAN rule", "Bật quy tắc LAN này"),
                 Location = new Point(115, y),
                 AutoSize = true,
                 Checked = Rule.Enabled
             };
 
             y += 28;
-            var lblProtocol = new Label { Text = "Protocol:", Location = new Point(14, y + 3), AutoSize = true };
+            var lblProtocol = new Label { Text = Utils.T("Protocol:", "Giao thức:"), Location = new Point(14, y + 3), AutoSize = true };
             cmbProtocol = new ComboBox
             {
                 Location = new Point(115, y),
@@ -92,7 +92,7 @@ namespace pylorak.TinyWall
             };
             cmbProtocol.Items.AddRange(new object[]
             {
-                "Any (All protocols)",
+                Utils.T("Any (All protocols)", "Tất cả giao thức"),
                 "TCP & UDP",
                 "TCP",
                 "UDP",
@@ -106,12 +106,12 @@ namespace pylorak.TinyWall
             y += 34;
             var grpDirections = new GroupBox
             {
-                Text = "Inbound & Outbound Permissions",
+                Text = Utils.T("Inbound & Outbound Permissions", "Quyền Chiều vào (In) & Chiều ra (Out)"),
                 Location = new Point(14, y),
                 Size = new Size(481, 140)
             };
 
-            var lblInbound = new Label { Text = "Inbound (In):", Location = new Point(14, 28), AutoSize = true };
+            var lblInbound = new Label { Text = Utils.T("Inbound (In):", "Chiều vào (In):"), Location = new Point(14, 28), AutoSize = true };
             cmbInbound = new ComboBox
             {
                 Location = new Point(108, 25),
@@ -120,14 +120,14 @@ namespace pylorak.TinyWall
             };
             cmbInbound.Items.AddRange(new object[]
             {
-                "Default (inherit)",
-                "Allow Inbound",
-                "Block Inbound"
+                Utils.T("Default (inherit)", "Mặc định (kế thừa)"),
+                Utils.T("Allow Inbound", "Cho phép Inbound"),
+                Utils.T("Block Inbound", "Chặn Inbound")
             });
             cmbInbound.SelectedIndex = (int)Rule.InboundAction;
             cmbInbound.SelectedIndexChanged += (_, _) => UpdatePortInputsState();
 
-            var lblInPorts = new Label { Text = "Local Ports:", Location = new Point(284, 28), AutoSize = true };
+            var lblInPorts = new Label { Text = Utils.T("Local Ports:", "Cổng nguồn:"), Location = new Point(284, 28), AutoSize = true };
             txtInboundPorts = new TextBox
             {
                 Location = new Point(358, 25),
@@ -135,7 +135,7 @@ namespace pylorak.TinyWall
                 Text = Rule.InboundPorts
             };
 
-            var lblOutbound = new Label { Text = "Outbound (Out):", Location = new Point(14, 64), AutoSize = true };
+            var lblOutbound = new Label { Text = Utils.T("Outbound (Out):", "Chiều ra (Out):"), Location = new Point(14, 64), AutoSize = true };
             cmbOutbound = new ComboBox
             {
                 Location = new Point(108, 61),
@@ -144,14 +144,14 @@ namespace pylorak.TinyWall
             };
             cmbOutbound.Items.AddRange(new object[]
             {
-                "Default (inherit)",
-                "Allow Outbound",
-                "Block Outbound"
+                Utils.T("Default (inherit)", "Mặc định (kế thừa)"),
+                Utils.T("Allow Outbound", "Cho phép Outbound"),
+                Utils.T("Block Outbound", "Chặn Outbound")
             });
             cmbOutbound.SelectedIndex = (int)Rule.OutboundAction;
             cmbOutbound.SelectedIndexChanged += (_, _) => UpdatePortInputsState();
 
-            var lblOutPorts = new Label { Text = "Remote Ports:", Location = new Point(276, 64), AutoSize = true };
+            var lblOutPorts = new Label { Text = Utils.T("Remote Ports:", "Cổng đích:"), Location = new Point(276, 64), AutoSize = true };
             txtOutboundPorts = new TextBox
             {
                 Location = new Point(358, 61),
@@ -161,7 +161,7 @@ namespace pylorak.TinyWall
 
             var lblPortsHint = new Label
             {
-                Text = "Ports (optional for TCP/UDP, e.g. 445 or 80,443,8000-8080; empty = all ports).",
+                Text = Utils.T("Ports (optional for TCP/UDP, e.g. 445 or 80,443,8000-8080; empty = all ports).", "Cổng (tùy chọn cho TCP/UDP, vd: 445 hoặc 80,443,8000-8080; để trống = mọi cổng)."),
                 Location = new Point(14, 102),
                 AutoSize = true
             };
@@ -174,7 +174,7 @@ namespace pylorak.TinyWall
             });
 
             y += 152;
-            var lblNote = new Label { Text = "Note:", Location = new Point(14, y + 3), AutoSize = true };
+            var lblNote = new Label { Text = Utils.T("Note:", "Ghi chú:"), Location = new Point(14, y + 3), AutoSize = true };
             txtNote = new TextBox
             {
                 Location = new Point(115, y),
@@ -184,7 +184,7 @@ namespace pylorak.TinyWall
 
             btnOk = new Button
             {
-                Text = "OK",
+                Text = Utils.T("OK", "Đồng ý"),
                 Location = new Point(323, 318),
                 Size = new Size(82, 28),
                 Image = GlobalInstances.ApplyBtnIcon,
@@ -194,7 +194,7 @@ namespace pylorak.TinyWall
 
             btnCancel = new Button
             {
-                Text = "Cancel",
+                Text = Utils.T("Cancel", "Hủy"),
                 DialogResult = DialogResult.Cancel,
                 Location = new Point(413, 318),
                 Size = new Size(82, 28),
@@ -237,9 +237,9 @@ namespace pylorak.TinyWall
                 menu.Items.Add(item);
             }
 
-            AddPickItem("LocalSubnet (All detected local subnets)", RuleDef.LOCALSUBNET_ID);
-            AddPickItem("DefaultGateway (Router / Gateway)", "DefaultGateway");
-            AddPickItem("DNS (Configured DNS servers)", "DNS");
+            AddPickItem(Utils.T("LocalSubnet (All detected local subnets)", "LocalSubnet (Tất cả dải mạng LAN phát hiện được)"), RuleDef.LOCALSUBNET_ID);
+            AddPickItem(Utils.T("DefaultGateway (Router / Gateway)", "DefaultGateway (Bộ định tuyến / Cổng mặc định)"), "DefaultGateway");
+            AddPickItem(Utils.T("DNS (Configured DNS servers)", "DNS (Máy chủ DNS đang cấu hình)"), "DNS");
 
             var localSubnets = NetworkClassifier.GetLocalSubnets();
             if (localSubnets.Count > 0)
@@ -250,7 +250,7 @@ namespace pylorak.TinyWall
                 {
                     string s = subnet.ToString();
                     if (seenSubnets.Add(s))
-                        AddPickItem($"Local Subnet: {s}", s);
+                        AddPickItem(Utils.T($"Local Subnet: {s}", $"Dải mạng LAN: {s}"), s);
                 }
             }
 
@@ -259,7 +259,7 @@ namespace pylorak.TinyWall
             {
                 menu.Items.Add(new ToolStripSeparator());
                 foreach (string ip in activeLanIps)
-                    AddPickItem($"Active LAN IP: {ip}", ip);
+                    AddPickItem(Utils.T($"Active LAN IP: {ip}", $"IP LAN đang kết nối: {ip}"), ip);
             }
 
             menu.Show(btnPickAddress, new Point(0, btnPickAddress.Height));
@@ -300,7 +300,9 @@ namespace pylorak.TinyWall
             {
                 MessageBox.Show(
                     this,
-                    "Please enter a valid IP address, CIDR subnet (e.g. 192.168.1.50 or 192.168.1.0/24), or preset (LocalSubnet, DefaultGateway, DNS).",
+                    Utils.T(
+                        "Please enter a valid IP address, CIDR subnet (e.g. 192.168.1.50 or 192.168.1.0/24), or preset (LocalSubnet, DefaultGateway, DNS).",
+                        "Vui lòng nhập địa chỉ IP, dải CIDR hợp lệ (vd: 192.168.1.50 hoặc 192.168.1.0/24), hoặc mẫu (LocalSubnet, DefaultGateway, DNS)."),
                     Resources.Messages.TinyWall,
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
@@ -314,7 +316,9 @@ namespace pylorak.TinyWall
             {
                 MessageBox.Show(
                     this,
-                    "Please select Allow or Block for at least Inbound or Outbound.",
+                    Utils.T(
+                        "Please select Allow or Block for at least Inbound or Outbound.",
+                        "Vui lòng chọn Cho phép hoặc Chặn cho ít nhất Chiều vào (Inbound) hoặc Chiều ra (Outbound)."),
                     Resources.Messages.TinyWall,
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
@@ -330,7 +334,9 @@ namespace pylorak.TinyWall
                 {
                     MessageBox.Show(
                         this,
-                        "Invalid Inbound ports format. Use comma-separated ports or ranges (e.g. 445 or 80,443,8000-8080).",
+                        Utils.T(
+                            "Invalid Inbound ports format. Use comma-separated ports or ranges (e.g. 445 or 80,443,8000-8080).",
+                            "Định dạng cổng Inbound không hợp lệ. Dùng các cổng hoặc dải cổng cách nhau bởi dấu phẩy (vd: 445 hoặc 80,443,8000-8080)."),
                         Resources.Messages.TinyWall,
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
@@ -342,7 +348,9 @@ namespace pylorak.TinyWall
                 {
                     MessageBox.Show(
                         this,
-                        "Invalid Outbound ports format. Use comma-separated ports or ranges (e.g. 445 or 80,443,8000-8080).",
+                        Utils.T(
+                            "Invalid Outbound ports format. Use comma-separated ports or ranges (e.g. 445 or 80,443,8000-8080).",
+                            "Định dạng cổng Outbound không hợp lệ. Dùng các cổng hoặc dải cổng cách nhau bởi dấu phẩy (vd: 445 hoặc 80,443,8000-8080)."),
                         Resources.Messages.TinyWall,
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);

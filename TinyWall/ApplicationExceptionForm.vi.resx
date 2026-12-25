@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="metadata">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" />
+              </xsd:sequence>
+              <xsd:attribute name="name" use="required" type="xsd:string" />
+              <xsd:attribute name="type" type="xsd:string" />
+              <xsd:attribute name="mimetype" type="xsd:string" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="assembly">
+            <xsd:complexType>
+              <xsd:attribute name="alias" type="xsd:string" />
+              <xsd:attribute name="name" type="xsd:string" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="btnCancel.Text" xml:space="preserve">
+    <value>Hủy</value>
+  </data>
+  <data name="btnOK.Text" xml:space="preserve">
+    <value>Đồng ý</value>
+  </data>
+  <data name="lblApplication.Text" xml:space="preserve">
+    <value>Ứng dụng:</value>
+  </data>
+  <data name="lblApplicationType.Text" xml:space="preserve">
+    <value>Loại:</value>
+  </data>
+  <data name="btnBrowse.Text" xml:space="preserve">
+    <value>Chọn tệp...</value>
+  </data>
+  <data name="btnProcess.Text" xml:space="preserve">
+    <value>Chọn tiến trình...</value>
+  </data>
+  <data name="btnChooseService.Text" xml:space="preserve">
+    <value>Chọn dịch vụ...</value>
+  </data>
+  <data name="ofd.Title" xml:space="preserve">
+    <value>Chọn tệp thực thi của ứng dụng</value>
+  </data>
+  <data name="label6.Text" xml:space="preserve">
+    <value>Thời hạn ngoại lệ:</value>
+  </data>
+  <data name="transparentLabel1.Text" xml:space="preserve">
+    <value>Đã nhận diện phần mềm</value>
+  </data>
+  <data name="btnSelectUwpApp.Text" xml:space="preserve">
+    <value>Chọn ứng dụng UWP...</value>
+  </data>
+  <data name="chkRestrictToLocalNetwork.Text" xml:space="preserve">
+    <value>Chỉ giới hạn trong mạng nội bộ (LAN)</value>
+  </data>
+  <data name="radBlock.Text" xml:space="preserve">
+    <value>Luôn chặn mọi lưu lượng (Vào &amp; Ra)</value>
+  </data>
+  <data name="radTcpUdpOut.Text" xml:space="preserve">
+    <value>Cho phép UDP và TCP chiều Ra (Chặn chiều Vào)</value>
+  </data>
+  <data name="radTcpUdpUnrestricted.Text" xml:space="preserve">
+    <value>Không giới hạn lưu lượng UDP và TCP (Vào &amp; Ra)</value>
+  </data>
+  <data name="radUnrestricted.Text" xml:space="preserve">
+    <value>Không giới hạn (Mở toàn bộ Vào &amp; Ra)</value>
+  </data>
+  <data name="label5.Text" xml:space="preserve">
+    <value>Mở thêm các cổng sau ngoài các quy tắc ở trên. (Phân cách bằng dấu phẩy)</value>
+  </data>
+  <data name="label3.Text" xml:space="preserve">
+    <value>In TCP:</value>
+  </data>
+  <data name="label4.Text" xml:space="preserve">
+    <value>In UDP:</value>
+  </data>
+  <data name="label7.Text" xml:space="preserve">
+    <value>Out TCP:</value>
+  </data>
+  <data name="label8.Text" xml:space="preserve">
+    <value>Out UDP:</value>
+  </data>
+  <data name="radOnlySpecifiedPorts.Text" xml:space="preserve">
+    <value>Chỉ cho phép các cổng đã chỉ định</value>
+  </data>
+  <data name="chkInheritToChildren.Text" xml:space="preserve">
+    <value>Áp dụng cùng quy tắc cho tiến trình con</value>
+  </data>
+  <data name="chkEnableWildcard.Text" xml:space="preserve">
+    <value>Tự điều chỉnh đường dẫn khi ứng dụng cập nhật</value>
+  </data>
+  <data name="linkEditWildcard.Text" xml:space="preserve">
+    <value>(sửa mẫu đại diện...)</value>
+  </data>
+  <data name="$this.Text" xml:space="preserve">
+    <value>Thêm / Sửa ngoại lệ tường lửa - TinyWall</value>
+  </data>
+</root>

@@ -28,7 +28,7 @@ namespace pylorak.TinyWall
         {
             Controller = controller;
 
-            this.Text = "LAN Network Manager - TinyWall";
+            this.Text = Utils.T("LAN Network Manager - TinyWall", "Quản lý mạng LAN - TinyWall");
             this.Icon = Resources.Icons.firewall;
             this.StartPosition = FormStartPosition.CenterParent;
             this.ClientSize = new Size(920, 470);
@@ -37,7 +37,7 @@ namespace pylorak.TinyWall
 
             var grpOverview = new GroupBox
             {
-                Text = "Local Network Overview && Default LAN Policy",
+                Text = Utils.T("Local Network Overview && Default LAN Policy", "Tổng quan mạng nội bộ && Chính sách LAN mặc định"),
                 Location = new Point(12, 10),
                 Size = new Size(896, 84),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
@@ -53,7 +53,7 @@ namespace pylorak.TinyWall
 
             chkAllowAllLocalSubnet = new CheckBox
             {
-                Text = "Allow all Local Subnet traffic (In && Out) by default",
+                Text = Utils.T("Allow all Local Subnet traffic (In && Out) by default", "Cho phép toàn bộ lưu lượng LAN (In && Out) theo mặc định"),
                 Location = new Point(14, 48),
                 AutoSize = true
             };
@@ -61,12 +61,27 @@ namespace pylorak.TinyWall
 
             var lblRulePriority = new Label
             {
-                Text = "Priority: Per-IP Block > App Exceptions > Per-IP Allow > Default",
-                Location = new Point(360, 50),
+                Text = Utils.T("Priority: Per-IP Block > App Exceptions > Per-IP Allow > Default", "Ưu tiên: Chặn theo IP > Ngoại lệ App > Cho phép theo IP > Mặc định"),
+                Location = new Point(350, 50),
                 AutoSize = true
             };
 
-            grpOverview.Controls.AddRange(new Control[] { lblSubnets, chkAllowAllLocalSubnet, lblRulePriority });
+            var btnRemotePorts = new Button
+            {
+                Text = Utils.T("Default Remote Ports...", "Cổng Remote mặc định..."),
+                Location = new Point(734, 44),
+                Size = new Size(148, 26),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnRemotePorts.Click += (_, _) =>
+            {
+                using var frf = new FirstRunPortsForm(Controller, false);
+                if (frf.ShowDialog(this) == DialogResult.OK)
+                    ReloadList();
+            };
+
+            grpOverview.Controls.AddRange(new Control[] { lblSubnets, chkAllowAllLocalSubnet, lblRulePriority, btnRemotePorts });
 
             list = new ListView
             {
@@ -79,13 +94,13 @@ namespace pylorak.TinyWall
                 HideSelection = false,
                 MultiSelect = true
             };
-            list.Columns.Add("IP / Subnet", 180);
-            list.Columns.Add("Inbound (In)", 100);
-            list.Columns.Add("Outbound (Out)", 105);
-            list.Columns.Add("Protocol", 90);
-            list.Columns.Add("Ports", 140);
-            list.Columns.Add("Status", 80);
-            list.Columns.Add("Note", 180);
+            list.Columns.Add(Utils.T("IP / Subnet", "IP / Dải mạng"), 180);
+            list.Columns.Add(Utils.T("Inbound (In)", "Chiều vào (In)"), 100);
+            list.Columns.Add(Utils.T("Outbound (Out)", "Chiều ra (Out)"), 105);
+            list.Columns.Add(Utils.T("Protocol", "Giao thức"), 90);
+            list.Columns.Add(Utils.T("Ports", "Cổng"), 140);
+            list.Columns.Add(Utils.T("Status", "Trạng thái"), 80);
+            list.Columns.Add(Utils.T("Note", "Ghi chú"), 180);
             list.DoubleClick += (_, _) => EditSelected();
             list.KeyDown += (_, e) =>
             {
@@ -99,7 +114,7 @@ namespace pylorak.TinyWall
 
             btnAdd = new Button
             {
-                Text = "Add...",
+                Text = Utils.T("Add...", "Thêm..."),
                 Location = new Point(12, 426),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
@@ -110,7 +125,7 @@ namespace pylorak.TinyWall
 
             btnEdit = new Button
             {
-                Text = "Edit...",
+                Text = Utils.T("Edit...", "Sửa..."),
                 Location = new Point(112, 426),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
@@ -121,7 +136,7 @@ namespace pylorak.TinyWall
 
             btnToggle = new Button
             {
-                Text = "On / Off",
+                Text = Utils.T("On / Off", "Bật / Tắt"),
                 Location = new Point(212, 426),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left
@@ -130,7 +145,7 @@ namespace pylorak.TinyWall
 
             btnDelete = new Button
             {
-                Text = "Delete",
+                Text = Utils.T("Delete", "Xóa"),
                 Location = new Point(312, 426),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
@@ -141,7 +156,7 @@ namespace pylorak.TinyWall
 
             btnRefresh = new Button
             {
-                Text = "Refresh",
+                Text = Utils.T("Refresh", "Làm mới"),
                 Location = new Point(716, 426),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right
@@ -150,7 +165,7 @@ namespace pylorak.TinyWall
 
             btnClose = new Button
             {
-                Text = "Close",
+                Text = Utils.T("Close", "Đóng"),
                 Location = new Point(816, 426),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
@@ -200,7 +215,7 @@ namespace pylorak.TinyWall
                 li.SubItems.Add(LanIpRule.FormatAction(r.OutboundAction));
                 li.SubItems.Add(r.FormatProtocol());
                 li.SubItems.Add(r.FormatPortsSummary());
-                li.SubItems.Add(r.Enabled ? "Enabled" : "Disabled");
+                li.SubItems.Add(r.Enabled ? Utils.T("Enabled", "Đang bật") : Utils.T("Disabled", "Đang tắt"));
                 li.SubItems.Add(r.Note);
                 list.Items.Add(li);
             }
@@ -223,15 +238,15 @@ namespace pylorak.TinyWall
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
 
-                    string subnetStr = (subnets.Count > 0) ? string.Join(", ", subnets) : "(none)";
-                    string gwStr = (gateways.Count > 0) ? string.Join(", ", gateways) : "(none)";
-                    lblSubnets.Text = $"Detected Local Subnets: {subnetStr}   |   Gateway: {gwStr}";
+                    string subnetStr = (subnets.Count > 0) ? string.Join(", ", subnets) : Utils.T("(none)", "(không có)");
+                    string gwStr = (gateways.Count > 0) ? string.Join(", ", gateways) : Utils.T("(none)", "(không có)");
+                    lblSubnets.Text = Utils.T($"Detected Local Subnets: {subnetStr}   |   Gateway: {gwStr}", $"Dải mạng LAN phát hiện: {subnetStr}   |   Gateway: {gwStr}");
                     return;
                 }
             }
             catch { }
 
-            lblSubnets.Text = "Detected Local Subnets: (unavailable)";
+            lblSubnets.Text = Utils.T("Detected Local Subnets: (unavailable)", "Dải mạng LAN phát hiện: (không khả dụng)");
         }
 
         private void ChkAllowAllLocalSubnet_CheckedChanged(object? sender, EventArgs e)

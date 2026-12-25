@@ -19,14 +19,39 @@ namespace pylorak.TinyWall
         private readonly DarkModeCS? DarkMode;
         private readonly WmPaintFilter? ListRepaintFilter;
         private readonly CheckBox chkProcessTree;
+        private readonly TextBox txtFilter;
         private IComparer? SavedListSorter;
         private bool EnableListUpdate;
+
+        private readonly List<(ListViewItem Item, string RawLabel, uint Pid)> AllProcessRows = new();
+        private Dictionary<uint, ProcessSnapshotEntry> LastProcMap = new();
+        private int trustGeneration;
 
         internal ProcessesForm(bool multiSelect)
         {
             InitializeComponent();
             Utils.SetRightToLeft(this);
-            this.MinimumSize = new Size(560, 280);
+            this.MinimumSize = new Size(560, 310);
+
+            listView.Location = new Point(listView.Left, listView.Top + 30);
+            listView.Height -= 30;
+
+            var lblFilter = new Label { Text = Utils.T("Filter:", "Lọc:"), Location = new Point(12, 13), AutoSize = true };
+            txtFilter = new TextBox { Location = new Point(54, 10), Size = new Size(250, 23) };
+            txtFilter.TextChanged += (_, _) =>
+            {
+                if (EnableListUpdate)
+                    ApplyFilterAndRender();
+            };
+            var btnClear = new Button
+            {
+                Text = Utils.T("Clear", "Xóa lọc"),
+                Location = new Point(310, 9),
+                Size = new Size(64, 24),
+                UseVisualStyleBackColor = true
+            };
+            btnClear.Click += (_, _) => txtFilter.Clear();
+            this.Controls.AddRange(new Control[] { lblFilter, txtFilter, btnClear });
 
             var colPid = new ColumnHeader
             {
@@ -36,16 +61,23 @@ namespace pylorak.TinyWall
             };
             var colParentPid = new ColumnHeader
             {
-                Text = "Parent PID",
+                Text = Utils.T("Parent PID", "PID cha"),
                 Width = 75,
                 Tag = "colParentPid"
             };
+            var colSigner = new ColumnHeader
+            {
+                Text = Utils.T("Signer", "Chữ ký số"),
+                Width = 155,
+                Tag = "colSigner"
+            };
             listView.Columns.Insert(1, colPid);
             listView.Columns.Insert(2, colParentPid);
+            listView.Columns.Add(colSigner);
 
             chkProcessTree = new CheckBox
             {
-                Text = "Process Tree (Parent -> Child)",
+                Text = Utils.T("Process Tree (Parent -> Child)", "Cây tiến trình (Cha -> Con)"),
                 Location = new Point(12, btnOK.Top + 7),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
                 AutoSize = true,
@@ -54,7 +86,7 @@ namespace pylorak.TinyWall
             chkProcessTree.CheckedChanged += (_, _) =>
             {
                 if (EnableListUpdate)
-                    UpdateList();
+                    ApplyFilterAndRender();
             };
             this.Controls.Add(chkProcessTree);
 
@@ -139,9 +171,7 @@ namespace pylorak.TinyWall
 
             IconScanner.CancelScan();
 
-            var itemColl = new List<ListViewItem>();
-            var itemByPid = new Dictionary<uint, ListViewItem>();
-            var labelByPid = new Dictionary<uint, string>();
+            AllProcessRows.Clear();
             var procMap = new Dictionary<uint, ProcessSnapshotEntry>();
             try
             {
@@ -152,6 +182,7 @@ namespace pylorak.TinyWall
                 }
             }
             catch { }
+            LastProcMap = procMap;
 
             var packageList = new UwpPackageList();
             var service_pids = new ServicePidMap();
@@ -173,19 +204,21 @@ namespace pylorak.TinyWall
                     uint ppid = Utils.GetValidParentPid(pid, procMap);
                     string procLabel = e.Package.HasValue ? e.Package.Value.Name : p.ProcessName;
 
-                    // Add list item: Name, PID, Parent PID, Service, Path
+                    // Add list item: Name, PID, Parent PID, Service, Path, Signer
                     var li = new ListViewItem(procLabel);
                     li.SubItems.Add(pid.ToString());
                     li.SubItems.Add(ppid > 0 ? ppid.ToString() : string.Empty);
                     li.SubItems.Add(string.Join(", ", e.Services.ToArray()));
                     li.SubItems.Add(e.Path);
-                    li.Tag = e;
-                    itemColl.Add(li);
-                    if (!itemByPid.ContainsKey(pid))
+                    bool hasTrust = BinaryTrustCache.TryGetCached(e.Path, out var trust);
+                    li.SubItems.Add(hasTrust ? trust.DisplayLabel : string.Empty);
+                    if (hasTrust && !trust.IsTrusted && trust.IsSuspiciousPath)
                     {
-                        itemByPid.Add(pid, li);
-                        labelByPid[pid] = procLabel;
+                        bool isDark = (DarkMode != null) && DarkMode.IsDarkMode;
+                        li.BackColor = isDark ? Color.FromArgb(62, 52, 22) : Color.FromArgb(255, 248, 214);
                     }
+                    li.Tag = e;
+                    AllProcessRows.Add((li, procLabel, pid));
 
                     // Add icon
                     if (e.Package.HasValue)
@@ -210,9 +243,137 @@ namespace pylorak.TinyWall
                 }
             }
 
+            ApplyFilterAndRender();
+
+            // Load process icons asynchronously
+            IconScanner.Rescan(AllProcessRows.Select(x => x.Item).ToList(), listView, IconList);
+
+            StartBackgroundTrustInspection();
+        }
+
+        private void StartBackgroundTrustInspection()
+        {
+            int gen = System.Threading.Interlocked.Increment(ref trustGeneration);
+            var paths = AllProcessRows
+                .Select(r => ((ProcessInfo)r.Item.Tag).Path)
+                .Where(p => !string.IsNullOrEmpty(p) && !BinaryTrustCache.TryGetCached(p, out _))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (paths.Count == 0)
+                return;
+
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                foreach (string p in paths)
+                {
+                    if (System.Threading.Volatile.Read(ref trustGeneration) != gen)
+                        return;
+                    BinaryTrustCache.GetOrInspect(p);
+                }
+
+                if (this.IsDisposed || !this.IsHandleCreated || (System.Threading.Volatile.Read(ref trustGeneration) != gen))
+                    return;
+
+                try
+                {
+                    this.BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (this.IsDisposed || (trustGeneration != gen))
+                            return;
+
+                        bool isDark = (DarkMode != null) && DarkMode.IsDarkMode;
+                        listView.BeginUpdate();
+                        try
+                        {
+                            foreach (var row in AllProcessRows)
+                            {
+                                var pi = (ProcessInfo)row.Item.Tag;
+                                if ((row.Item.SubItems.Count > 5) && BinaryTrustCache.TryGetCached(pi.Path, out var trust))
+                                {
+                                    row.Item.SubItems[5].Text = trust.DisplayLabel;
+                                    if (!trust.IsTrusted && trust.IsSuspiciousPath)
+                                        row.Item.BackColor = isDark ? Color.FromArgb(62, 52, 22) : Color.FromArgb(255, 248, 214);
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            listView.EndUpdate();
+                        }
+                    });
+                }
+                catch { }
+            });
+        }
+
+        private void ApplyFilterAndRender()
+        {
+            string query = txtFilter.Text.Trim();
+            bool hasQuery = query.Length > 0;
+
+            var matchedItems = new List<ListViewItem>();
+            var itemByPid = new Dictionary<uint, ListViewItem>();
+            var labelByPid = new Dictionary<uint, string>();
+
+            foreach (var row in AllProcessRows)
+            {
+                row.Item.Text = row.RawLabel;
+
+                bool match = !hasQuery;
+                if (hasQuery)
+                {
+                    for (int i = 0; i < row.Item.SubItems.Count; ++i)
+                    {
+                        string t = row.Item.SubItems[i].Text;
+                        if (!string.IsNullOrEmpty(t) && (t.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0))
+                        {
+                            match = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (match)
+                {
+                    matchedItems.Add(row.Item);
+                    if (!itemByPid.ContainsKey(row.Pid))
+                    {
+                        itemByPid.Add(row.Pid, row.Item);
+                        labelByPid[row.Pid] = row.RawLabel;
+                    }
+                }
+            }
+
             if (chkProcessTree.Checked)
             {
-                itemColl = BuildProcessTreeItems(itemColl, itemByPid, labelByPid, procMap);
+                if (hasQuery)
+                {
+                    var allByPid = new Dictionary<uint, (ListViewItem Item, string RawLabel)>();
+                    foreach (var row in AllProcessRows)
+                    {
+                        if (!allByPid.ContainsKey(row.Pid))
+                            allByPid.Add(row.Pid, (row.Item, row.RawLabel));
+                    }
+
+                    foreach (uint pid in new List<uint>(itemByPid.Keys))
+                    {
+                        uint ppid = Utils.GetValidParentPid(pid, LastProcMap);
+                        var visited = new HashSet<uint> { pid };
+                        while ((ppid != 0) && visited.Add(ppid))
+                        {
+                            if (!itemByPid.ContainsKey(ppid) && allByPid.TryGetValue(ppid, out var anc))
+                            {
+                                itemByPid.Add(ppid, anc.Item);
+                                labelByPid[ppid] = anc.RawLabel;
+                                matchedItems.Add(anc.Item);
+                            }
+                            ppid = Utils.GetValidParentPid(ppid, LastProcMap);
+                        }
+                    }
+                }
+
+                matchedItems = BuildProcessTreeItems(matchedItems, itemByPid, labelByPid, LastProcMap);
                 listView.Sorting = SortOrder.None;
                 listView.ListViewItemSorter = null;
             }
@@ -223,11 +384,8 @@ namespace pylorak.TinyWall
 
             listView.BeginUpdate();
             listView.Items.Clear();
-            listView.Items.AddRange(itemColl.ToArray());
+            listView.Items.AddRange(matchedItems.ToArray());
             listView.EndUpdate();
-
-            // Load process icons asynchronously
-            IconScanner.Rescan(itemColl, listView, IconList);
         }
 
         private static List<ListViewItem> BuildProcessTreeItems(

@@ -49,14 +49,14 @@ namespace pylorak.TinyWall
         {
             FilePath = filePath;
 
-            this.Text = "VirusTotal Scan & Upload - TinyWall";
+            this.Text = Utils.T("VirusTotal Scan & Upload - TinyWall", "Quét & Tải lên VirusTotal - TinyWall");
             this.Icon = Resources.Icons.firewall;
             this.StartPosition = FormStartPosition.CenterParent;
             this.ClientSize = new Size(760, 520);
             this.MinimumSize = new Size(640, 420);
             Utils.SetRightToLeft(this);
 
-            var lblPath = new Label { Text = "File:", Location = new Point(12, 15), AutoSize = true };
+            var lblPath = new Label { Text = Utils.T("File:", "Tệp:"), Location = new Point(12, 15), AutoSize = true };
             txtFilePath = new TextBox
             {
                 Location = new Point(92, 12),
@@ -73,10 +73,10 @@ namespace pylorak.TinyWall
                 Width = 654,
                 ReadOnly = true,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                Text = "Calculating..."
+                Text = Utils.T("Calculating...", "Đang tính...")
             };
 
-            var lblKey = new Label { Text = "VT API Key:", Location = new Point(12, 71), AutoSize = true };
+            var lblKey = new Label { Text = Utils.T("VT API Key:", "Khóa API VT:"), Location = new Point(12, 71), AutoSize = true };
             txtApiKey = new TextBox
             {
                 Location = new Point(92, 68),
@@ -88,7 +88,7 @@ namespace pylorak.TinyWall
             txtApiKey.TextChanged += (_, _) => UpdateButtons();
             chkShowKey = new CheckBox
             {
-                Text = "Show",
+                Text = Utils.T("Show", "Hiện"),
                 Location = new Point(470, 70),
                 AutoSize = true,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
@@ -97,7 +97,7 @@ namespace pylorak.TinyWall
 
             btnSaveKey = new Button
             {
-                Text = "Save Key",
+                Text = Utils.T("Save Key", "Lưu khóa"),
                 Location = new Point(530, 66),
                 Size = new Size(85, 25),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
@@ -106,7 +106,7 @@ namespace pylorak.TinyWall
 
             var lnkGetKey = new LinkLabel
             {
-                Text = "Get free API key",
+                Text = Utils.T("Get free API key", "Lấy khóa miễn phí"),
                 Location = new Point(625, 71),
                 AutoSize = true,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
@@ -115,7 +115,7 @@ namespace pylorak.TinyWall
 
             lblStatus = new Label
             {
-                Text = "Initializing...",
+                Text = Utils.T("Initializing...", "Đang khởi tạo..."),
                 Location = new Point(12, 102),
                 Size = new Size(734, 22),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
@@ -140,14 +140,14 @@ namespace pylorak.TinyWall
                 GridLines = true,
                 HideSelection = false
             };
-            listResults.Columns.Add("Antivirus Engine", 220);
-            listResults.Columns.Add("Category", 130);
-            listResults.Columns.Add("Result", 360);
+            listResults.Columns.Add(Utils.T("Antivirus Engine", "Trình diệt virus"), 220);
+            listResults.Columns.Add(Utils.T("Category", "Phân loại"), 130);
+            listResults.Columns.Add(Utils.T("Result", "Kết quả"), 360);
             Utils.SetDoubleBuffering(listResults, true);
 
             btnCheck = new Button
             {
-                Text = "Check Hash",
+                Text = Utils.T("Check Hash", "Kiểm tra Hash"),
                 Location = new Point(12, 478),
                 Size = new Size(110, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
@@ -157,7 +157,7 @@ namespace pylorak.TinyWall
 
             btnUploadScan = new Button
             {
-                Text = "Upload && Scan",
+                Text = Utils.T("Upload && Scan", "Tải lên && Quét"),
                 Location = new Point(128, 478),
                 Size = new Size(125, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
@@ -167,7 +167,7 @@ namespace pylorak.TinyWall
 
             btnRescan = new Button
             {
-                Text = "Re-scan",
+                Text = Utils.T("Re-scan", "Quét lại"),
                 Location = new Point(259, 478),
                 Size = new Size(95, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
@@ -177,7 +177,7 @@ namespace pylorak.TinyWall
 
             btnWebUpload = new Button
             {
-                Text = "Web Upload",
+                Text = Utils.T("Web Upload", "Tải qua Web"),
                 Location = new Point(360, 478),
                 Size = new Size(105, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left
@@ -196,7 +196,7 @@ namespace pylorak.TinyWall
 
             btnOpenBrowser = new Button
             {
-                Text = "Open in Browser",
+                Text = Utils.T("Open in Browser", "Mở trình duyệt"),
                 Location = new Point(518, 478),
                 Size = new Size(130, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
@@ -206,7 +206,7 @@ namespace pylorak.TinyWall
 
             btnClose = new Button
             {
-                Text = "Close",
+                Text = Utils.T("Close", "Đóng"),
                 Location = new Point(654, 478),
                 Size = new Size(94, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
@@ -247,7 +247,9 @@ namespace pylorak.TinyWall
             }
 
             if (showFeedback && !IsBusy)
-                lblStatus.Text = string.IsNullOrEmpty(key) ? "VirusTotal API key cleared." : "VirusTotal API key saved.";
+                lblStatus.Text = string.IsNullOrEmpty(key)
+                    ? Utils.T("VirusTotal API key cleared.", "Đã xóa khóa API VirusTotal.")
+                    : Utils.T("VirusTotal API key saved.", "Đã lưu khóa API VirusTotal.");
         }
 
         private void BtnSaveKey_Click(object? sender, EventArgs e)
@@ -264,11 +266,11 @@ namespace pylorak.TinyWall
             {
                 if (!File.Exists(FilePath))
                 {
-                    lblStatus.Text = "File does not exist on disk.";
+                    lblStatus.Text = Utils.T("File does not exist on disk.", "Tệp không tồn tại trên ổ đĩa.");
                     return;
                 }
 
-                SetBusy(true, "Calculating SHA-256 hash...");
+                SetBusy(true, Utils.T("Calculating SHA-256 hash...", "Đang tính mã băm SHA-256..."));
                 var info = await Task.Run(() =>
                 {
                     var fi = new FileInfo(FilePath);
@@ -284,7 +286,7 @@ namespace pylorak.TinyWall
 
                 if (string.IsNullOrWhiteSpace(GetApiKey()))
                 {
-                    lblStatus.Text = "Enter a VirusTotal API Key to scan/upload inside TinyWall, or click 'Open in Browser'.";
+                    lblStatus.Text = Utils.T("Enter a VirusTotal API Key to scan/upload inside TinyWall, or click 'Open in Browser'.", "Nhập Khóa API VirusTotal để quét/tải lên ngay trong TinyWall, hoặc nhấn 'Mở trình duyệt'.");
                     return;
                 }
 
@@ -293,7 +295,7 @@ namespace pylorak.TinyWall
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                SetBusy(false, $"Failed to read file: {ex.Message}");
+                SetBusy(false, Utils.T($"Failed to read file: {ex.Message}", $"Không thể đọc tệp: {ex.Message}"));
             }
         }
 
@@ -332,13 +334,13 @@ namespace pylorak.TinyWall
 
             try
             {
-                SetBusy(true, "Checking VirusTotal database for SHA-256...");
+                SetBusy(true, Utils.T("Checking VirusTotal database for SHA-256...", "Đang kiểm tra SHA-256 trên VirusTotal..."));
                 var resp = await SendVtRequestAsync($"https://www.virustotal.com/api/v3/files/{FileHash}", "GET", apiKey, Cts.Token);
 
                 if (resp.StatusCode == HttpStatusCode.NotFound)
                 {
                     listResults.Items.Clear();
-                    SetBusy(false, "Not found on VirusTotal yet. Click 'Upload & Scan' to upload this file.");
+                    SetBusy(false, Utils.T("Not found on VirusTotal yet. Click 'Upload & Scan' to upload this file.", "Chưa có trên VirusTotal. Nhấn 'Tải lên & Quét' để tải tệp này lên."));
                     return;
                 }
 
@@ -353,7 +355,7 @@ namespace pylorak.TinyWall
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                SetBusy(false, $"Error: {ex.Message}");
+                SetBusy(false, Utils.T($"Error: {ex.Message}", $"Lỗi: {ex.Message}"));
             }
         }
 
@@ -366,13 +368,15 @@ namespace pylorak.TinyWall
 
             if (FileSize > MaxVirusTotalFileBytes)
             {
-                MessageBox.Show(this, "File exceeds VirusTotal's 650 MB limit.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, Utils.T("File exceeds VirusTotal's 650 MB limit.", "Tệp vượt quá giới hạn 650 MB của VirusTotal."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             if (MessageBox.Show(
                 this,
-                $"Upload \"{Path.GetFileName(FilePath)}\" ({FormatSize(FileSize)}) to VirusTotal for scanning?",
+                Utils.T(
+                    $"Upload \"{Path.GetFileName(FilePath)}\" ({FormatSize(FileSize)}) to VirusTotal for scanning?",
+                    $"Tải lên \"{Path.GetFileName(FilePath)}\" ({FormatSize(FileSize)}) tới VirusTotal để quét?"),
                 Resources.Messages.TinyWall,
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question) != DialogResult.Yes)
@@ -385,7 +389,7 @@ namespace pylorak.TinyWall
                 string uploadUrl = "https://www.virustotal.com/api/v3/files";
                 if (FileSize > MaxDirectUploadBytes)
                 {
-                    SetBusy(true, "Requesting large-file upload URL from VirusTotal...");
+                    SetBusy(true, Utils.T("Requesting large-file upload URL from VirusTotal...", "Đang lấy đường dẫn tải tệp lớn từ VirusTotal..."));
                     var urlResp = await SendVtRequestAsync("https://www.virustotal.com/api/v3/files/upload_url", "GET", apiKey, Cts.Token);
                     if ((int)urlResp.StatusCode >= 400)
                     {
@@ -396,7 +400,7 @@ namespace pylorak.TinyWall
                     uploadUrl = urlDoc.RootElement.GetProperty("data").GetString() ?? uploadUrl;
                 }
 
-                SetBusy(true, "Uploading file to VirusTotal (0%)...", ProgressBarStyle.Continuous, 0);
+                SetBusy(true, Utils.T("Uploading file to VirusTotal (0%)...", "Đang tải tệp lên VirusTotal (0%)..."), ProgressBarStyle.Continuous, 0);
                 var uploadResp = await UploadFileMultipartAsync(uploadUrl, FilePath, apiKey, pct =>
                 {
                     if (!IsDisposed)
@@ -405,7 +409,7 @@ namespace pylorak.TinyWall
                         {
                             if (!IsDisposed)
                             {
-                                lblStatus.Text = $"Uploading file to VirusTotal ({pct}%)...";
+                                lblStatus.Text = Utils.T($"Uploading file to VirusTotal ({pct}%)...", $"Đang tải tệp lên VirusTotal ({pct}%)...");
                                 progressBar.Value = Math.Max(0, Math.Min(100, pct));
                             }
                         }));
@@ -426,7 +430,7 @@ namespace pylorak.TinyWall
 
                 if (string.IsNullOrEmpty(analysisId))
                 {
-                    SetBusy(false, "Upload succeeded, but no analysis ID was returned.");
+                    SetBusy(false, Utils.T("Upload succeeded, but no analysis ID was returned.", "Tải lên thành công, nhưng không nhận được mã phân tích."));
                     return;
                 }
 
@@ -435,7 +439,7 @@ namespace pylorak.TinyWall
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                SetBusy(false, $"Upload failed: {ex.Message}");
+                SetBusy(false, Utils.T($"Upload failed: {ex.Message}", $"Tải lên thất bại: {ex.Message}"));
             }
         }
 
@@ -448,7 +452,7 @@ namespace pylorak.TinyWall
 
             try
             {
-                SetBusy(true, "Requesting VirusTotal re-scan...");
+                SetBusy(true, Utils.T("Requesting VirusTotal re-scan...", "Đang yêu cầu VirusTotal quét lại..."));
                 var resp = await SendVtRequestAsync($"https://www.virustotal.com/api/v3/files/{FileHash}/analyse", "POST", apiKey, Cts.Token);
                 if ((int)resp.StatusCode >= 400)
                 {
@@ -470,7 +474,7 @@ namespace pylorak.TinyWall
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                SetBusy(false, $"Re-scan error: {ex.Message}");
+                SetBusy(false, Utils.T($"Re-scan error: {ex.Message}", $"Lỗi quét lại: {ex.Message}"));
             }
         }
 
@@ -479,7 +483,7 @@ namespace pylorak.TinyWall
             for (int attempt = 1; attempt <= 60; ++attempt)
             {
                 Cts.Token.ThrowIfCancellationRequested();
-                SetBusy(true, $"Waiting for VirusTotal scan results (check {attempt})...");
+                SetBusy(true, Utils.T($"Waiting for VirusTotal scan results (check {attempt})...", $"Đang chờ kết quả quét VirusTotal (lần kiểm tra {attempt})..."));
 
                 var resp = await SendVtRequestAsync($"https://www.virustotal.com/api/v3/analyses/{Uri.EscapeDataString(analysisId)}", "GET", apiKey, Cts.Token);
                 if ((int)resp.StatusCode >= 400)
@@ -500,7 +504,7 @@ namespace pylorak.TinyWall
                 await Task.Delay(4000, Cts.Token);
             }
 
-            SetBusy(false, "Scan is still queued on VirusTotal. Click 'Open in Browser' or 'Check Hash' later.");
+            SetBusy(false, Utils.T("Scan is still queued on VirusTotal. Click 'Open in Browser' or 'Check Hash' later.", "Quá trình quét vẫn đang xếp hàng trên VirusTotal. Hãy nhấn 'Mở trình duyệt' hoặc 'Kiểm tra Hash' sau."));
         }
 
         private void DisplayAnalysisReport(string json, bool isFileObject)
@@ -527,7 +531,7 @@ namespace pylorak.TinyWall
             if (attrs.TryGetProperty(dateProp, out var dateEl) && dateEl.TryGetInt64(out long unixSec))
             {
                 var dt = DateTimeOffset.FromUnixTimeSeconds(unixSec).ToLocalTime();
-                dateText = $" (scanned {dt:yyyy/MM/dd HH:mm:ss})";
+                dateText = Utils.T($" (scanned {dt:yyyy/MM/dd HH:mm:ss})", $" (đã quét {dt:yyyy/MM/dd HH:mm:ss})");
             }
 
             var rows = new List<(int Priority, string Engine, string Category, string Result)>();
@@ -576,8 +580,8 @@ namespace pylorak.TinyWall
 
             int flagged = malicious + suspicious;
             string verdict = (flagged == 0)
-                ? $"Clean: 0 / {total} engines flagged{dateText}"
-                : $"Detected: {malicious} malicious, {suspicious} suspicious / {total} engines{dateText}";
+                ? Utils.T($"Clean: 0 / {total} engines flagged{dateText}", $"An toàn: 0 / {total} trình quét phát hiện{dateText}")
+                : Utils.T($"Detected: {malicious} malicious, {suspicious} suspicious / {total} engines{dateText}", $"Phát hiện: {malicious} độc hại, {suspicious} đáng ngờ / {total} trình quét{dateText}");
             SetBusy(false, verdict);
         }
 
@@ -622,8 +626,8 @@ namespace pylorak.TinyWall
             catch { }
 
             return string.IsNullOrEmpty(msg)
-                ? $"VirusTotal returned HTTP {(int)code} ({code})."
-                : $"VirusTotal error ({(int)code}): {msg}";
+                ? Utils.T($"VirusTotal returned HTTP {(int)code} ({code}).", $"VirusTotal trả về HTTP {(int)code} ({code}).")
+                : Utils.T($"VirusTotal error ({(int)code}): {msg}", $"Lỗi VirusTotal ({(int)code}): {msg}");
         }
 
         private static async Task<(HttpStatusCode StatusCode, string Body)> SendVtRequestAsync(string url, string method, string apiKey, CancellationToken ct)

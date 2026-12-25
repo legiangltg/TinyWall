@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Security.Cryptography.X509Certificates;
 using System.Runtime.Serialization;
 using System.Text.Json;
@@ -187,10 +187,24 @@ namespace pylorak.TinyWall
         [DataMember(EmitDefaultValue = false)]
         public string ExecutablePath { get; private set; }
 
+        [DataMember(EmitDefaultValue = false)]
+        public string? ExpectedSha256 { get; set; }
+
         [JsonIgnore]
         public string ExecutableName
         {
             get { return System.IO.Path.GetFileName(ExecutablePath); }
+        }
+
+        public string? ComputeCurrentSha256()
+        {
+            try
+            {
+                if (System.IO.File.Exists(ExecutablePath))
+                    return Hasher.HashFile(ExecutablePath);
+            }
+            catch { }
+            return null;
         }
 
         [JsonConstructor]

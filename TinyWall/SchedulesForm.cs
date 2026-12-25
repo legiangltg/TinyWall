@@ -24,7 +24,7 @@ namespace pylorak.TinyWall
         {
             Controller = controller;
 
-            this.Text = "Scheduled Block / Unblock - TinyWall";
+            this.Text = Utils.T("Scheduled Block / Unblock (In & Out) - TinyWall", "Lên lịch Chặn / Mở chặn (Vào & Ra) - TinyWall");
             this.Icon = Resources.Icons.firewall;
             this.StartPosition = FormStartPosition.CenterParent;
             this.ClientSize = new Size(880, 420);
@@ -42,11 +42,11 @@ namespace pylorak.TinyWall
                 HideSelection = false,
                 MultiSelect = true
             };
-            list.Columns.Add("Target", 220);
-            list.Columns.Add("Action", 90);
-            list.Columns.Add("Schedule", 270);
-            list.Columns.Add("Outside", 120);
-            list.Columns.Add("Status", 130);
+            list.Columns.Add(Utils.T("Target", "Đối tượng"), 220);
+            list.Columns.Add(Utils.T("Action", "Hành động"), 90);
+            list.Columns.Add(Utils.T("Schedule", "Lịch trình"), 270);
+            list.Columns.Add(Utils.T("Outside", "Ngoài khung giờ"), 120);
+            list.Columns.Add(Utils.T("Status", "Trạng thái"), 130);
             list.DoubleClick += (_, _) => EditSelected();
             list.KeyDown += (_, e) =>
             {
@@ -60,7 +60,7 @@ namespace pylorak.TinyWall
 
             btnAdd = new Button
             {
-                Text = "Add...",
+                Text = Utils.T("Add...", "Thêm..."),
                 Location = new Point(12, 378),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
@@ -71,7 +71,7 @@ namespace pylorak.TinyWall
 
             btnEdit = new Button
             {
-                Text = "Edit...",
+                Text = Utils.T("Edit...", "Sửa..."),
                 Location = new Point(112, 378),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
@@ -82,7 +82,7 @@ namespace pylorak.TinyWall
 
             btnToggle = new Button
             {
-                Text = "On / Off",
+                Text = Utils.T("On / Off", "Bật / Tắt"),
                 Location = new Point(212, 378),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left
@@ -91,7 +91,7 @@ namespace pylorak.TinyWall
 
             btnDelete = new Button
             {
-                Text = "Delete",
+                Text = Utils.T("Delete", "Xóa"),
                 Location = new Point(312, 378),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
@@ -102,7 +102,7 @@ namespace pylorak.TinyWall
 
             btnRefresh = new Button
             {
-                Text = "Refresh",
+                Text = Utils.T("Refresh", "Làm mới"),
                 Location = new Point(676, 378),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right
@@ -111,7 +111,7 @@ namespace pylorak.TinyWall
 
             btnClose = new Button
             {
-                Text = "Close",
+                Text = Utils.T("Close", "Đóng"),
                 Location = new Point(776, 378),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
@@ -144,20 +144,26 @@ namespace pylorak.TinyWall
             {
                 string status;
                 if (!r.Enabled)
-                    status = "Disabled";
+                    status = Utils.T("Disabled", "Đang tắt");
                 else if (r.IsExpiredAt(now))
-                    status = "Expired";
+                    status = Utils.T("Expired", "Hết hạn");
                 else if (r.IsActiveAt(now))
-                    status = r.Action == ScheduleAction.Block ? "Active (Blocked)" : "Active (Unblocked)";
+                    status = r.Action == ScheduleAction.Block
+                        ? Utils.T("Active (Blocked In & Out)", "Đang hiệu lực (Chặn Vào & Ra)")
+                        : Utils.T("Active (Unblocked In & Out)", "Đang hiệu lực (Mở Vào & Ra)");
                 else
                     status = r.OutsideBehavior == ScheduleOutsideBehavior.Opposite
-                        ? (r.Action == ScheduleAction.Block ? "Outside (Unblocked)" : "Outside (Blocked)")
-                        : "Waiting";
+                        ? (r.Action == ScheduleAction.Block
+                            ? Utils.T("Outside (Unblocked In & Out)", "Ngoài giờ (Mở Vào & Ra)")
+                            : Utils.T("Outside (Blocked In & Out)", "Ngoài giờ (Chặn Vào & Ra)"))
+                        : Utils.T("Waiting", "Đang chờ");
 
                 var li = new ListViewItem(r.Subject.ToString()) { Tag = r };
-                li.SubItems.Add(r.Action.ToString());
+                li.SubItems.Add(r.Action == ScheduleAction.Block ? Utils.T("Block (In & Out)", "Chặn (Vào & Ra)") : Utils.T("Unblock (In & Out)", "Mở chặn (Vào & Ra)"));
                 li.SubItems.Add(r.FormatScheduleSummary());
-                li.SubItems.Add(r.OutsideBehavior == ScheduleOutsideBehavior.Opposite ? "Opposite" : "Revert");
+                li.SubItems.Add(r.OutsideBehavior == ScheduleOutsideBehavior.Opposite
+                    ? Utils.T("Opposite", "Ngược lại")
+                    : Utils.T("Revert", "Hoàn tác"));
                 li.SubItems.Add(status);
                 list.Items.Add(li);
             }

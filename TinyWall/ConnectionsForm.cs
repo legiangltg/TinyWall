@@ -3,13 +3,18 @@ using pylorak.Utilities;
 using pylorak.Windows;
 using pylorak.Windows.NetStat;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.NetworkInformation;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace pylorak.TinyWall
@@ -22,8 +27,36 @@ namespace pylorak.TinyWall
         private readonly DarkModeCS? DarkMode;
         private readonly WmPaintFilter? ListRepaintFilter;
         private readonly CheckBox chkProcessTree;
+        private readonly CheckBox chkResolveHosts;
+        private readonly CheckBox chkAutoRefresh;
+        private readonly NumericUpDown numRefreshSec;
+        private readonly TextBox txtFilter;
+        private readonly Label lblFilterCount;
+        private readonly System.Windows.Forms.Timer autoRefreshTimer;
         private System.Collections.IComparer? SavedListSorter;
         private bool EnableListUpdate = false;
+        private bool contextMenuOpen = false;
+        private int updateGeneration = 0;
+
+        private static readonly ConcurrentDictionary<string, string> ReverseDnsCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly HttpClient GeoIpHttpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
+
+        private const int COL_PROCESS = 0;
+        private const int COL_SERVICE = 1;
+        private const int COL_PROTOCOL = 2;
+        private const int COL_LPORT = 3;
+        private const int COL_LADDR = 4;
+        private const int COL_RPORT = 5;
+        private const int COL_RADDR = 6;
+        private const int COL_NETWORK = 7;
+        private const int COL_DIRECTION = 8;
+        private const int COL_STATE = 9;
+        private const int COL_TIMESTAMP = 10;
+        private const int COL_USERNAME = 11;
+        private const int COL_CMDLINE = 12;
+        private const int COL_NOTE = 13;
+        private const int COL_RHOST = 14;
+        private const int COL_SIGNER = 15;
 
         internal ConnectionsForm(TinyWallController ctrl)
         {
@@ -56,61 +89,147 @@ namespace pylorak.TinyWall
                 IconList.Images.IndexOfKey(TEMP_STORE_ICON_KEY)
             );
 
-            this.MinimumSize = new Size(1060, 340);
+            this.MinimumSize = new Size(1100, 380);
+
+            // Top live filter bar above ListView
+            this.list.Location = new Point(this.list.Left, this.list.Top + 30);
+            this.list.Height -= 30;
+
+            var lblFilter = new Label
+            {
+                Text = Utils.T("Filter:", "Lọc:"),
+                Location = new Point(12, 13),
+                AutoSize = true
+            };
+            txtFilter = new TextBox
+            {
+                Location = new Point(54, 10),
+                Size = new Size(300, 23)
+            };
+            txtFilter.TextChanged += (_, _) =>
+            {
+                if (EnableListUpdate)
+                    UpdateList();
+            };
+            var btnClearFilter = new Button
+            {
+                Text = Utils.T("Clear", "Xóa lọc"),
+                Location = new Point(360, 9),
+                Size = new Size(64, 24),
+                UseVisualStyleBackColor = true
+            };
+            btnClearFilter.Click += (_, _) =>
+            {
+                if (!string.IsNullOrEmpty(txtFilter.Text))
+                    txtFilter.Clear();
+            };
+            lblFilterCount = new Label
+            {
+                Location = new Point(432, 13),
+                Size = new Size(360, 18),
+                AutoEllipsis = true
+            };
+            this.Controls.Add(lblFilter);
+            this.Controls.Add(txtFilter);
+            this.Controls.Add(btnClearFilter);
+            this.Controls.Add(lblFilterCount);
 
             var colNote = new ColumnHeader
             {
-                Text = "Note",
-                Width = 180,
+                Text = Utils.T("Note", "Ghi chú"),
+                Width = 170,
                 Tag = "colNote"
             };
+            var colRemoteHost = new ColumnHeader
+            {
+                Text = Utils.T("Remote Host", "Tên miền (Host)"),
+                Width = 175,
+                Tag = "colRemoteHost"
+            };
+            var colSigner = new ColumnHeader
+            {
+                Text = Utils.T("Signer", "Chữ ký số"),
+                Width = 160,
+                Tag = "colSigner"
+            };
             this.list.Columns.Add(colNote);
+            this.list.Columns.Add(colRemoteHost);
+            this.list.Columns.Add(colSigner);
             this.list.DoubleClick += (_, _) =>
             {
                 if (list.SelectedItems.Count == 1)
                     EditSelectedNotes();
             };
 
-            var mnuSchedule = new ToolStripMenuItem("Schedule Block / Unblock...", Resources.Icons.firewall.ToBitmap());
+            var mnuHardBlock = new ToolStripMenuItem(Utils.T("Hard Block App (In & Out)", "Chặn cứng ứng dụng (Vào & Ra)"), Resources.Icons.shield_red_small.ToBitmap());
+            mnuHardBlock.Click += (_, _) => HardBlockSelectedApps();
+
+            var mnuBlockRemoteIp = new ToolStripMenuItem(Utils.T("Block Remote IP (In & Out)...", "Chặn IP đích (Vào & Ra)..."), Resources.Icons.remove);
+            mnuBlockRemoteIp.Click += (_, _) => BlockSelectedRemoteIps();
+
+            var mnuSchedule = new ToolStripMenuItem(Utils.T("Schedule Block / Unblock (In & Out)...", "Lên lịch Chặn / Mở chặn (Vào & Ra)..."), Resources.Icons.firewall.ToBitmap());
             mnuSchedule.Click += mnuSchedule_Click;
             int unblockIdx = contextMenuStrip1.Items.IndexOf(mnuUnblock);
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 1) : 1, mnuSchedule);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 1) : 1, mnuHardBlock);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 2) : 2, mnuBlockRemoteIp);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 3) : 3, mnuSchedule);
 
-            var mnuConfigureLanIp = new ToolStripMenuItem("Configure LAN IP In/Out...", Resources.Icons.network_drive_small);
+            var mnuConfigureLanIp = new ToolStripMenuItem(Utils.T("Configure LAN IP In/Out...", "Cấu hình IP LAN In/Out..."), Resources.Icons.network_drive_small);
             mnuConfigureLanIp.Click += mnuConfigureLanIp_Click;
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 2) : 2, mnuConfigureLanIp);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 4) : 4, mnuConfigureLanIp);
 
-            var mnuEditNote = new ToolStripMenuItem("Edit Note...", GlobalInstances.ModifyBtnIcon);
+            var mnuEditNote = new ToolStripMenuItem(Utils.T("Edit Note...", "Sửa ghi chú..."), GlobalInstances.ModifyBtnIcon);
             mnuEditNote.Click += (_, _) => EditSelectedNotes();
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 3) : 3, mnuEditNote);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 5) : 5, mnuEditNote);
 
+            var mnuLookupIpInfo = new ToolStripMenuItem(Utils.T("Lookup IP Info (Geo / ISP)...", "Tra cứu thông tin IP (Vị trí / ISP)..."), Resources.Icons.info);
+            mnuLookupIpInfo.Click += async (_, _) => await LookupSelectedIpInfoAsync();
+            int remoteWebIdx = contextMenuStrip1.Items.IndexOf(mnuRemoteAddressOnTheWeb);
+            contextMenuStrip1.Items.Insert((remoteWebIdx >= 0) ? (remoteWebIdx + 1) : contextMenuStrip1.Items.Count, mnuLookupIpInfo);
+
+            contextMenuStrip1.Closed += (_, _) => contextMenuOpen = false;
             contextMenuStrip1.Opening += (_, _) =>
             {
+                contextMenuOpen = true;
                 bool anySel = (list.SelectedIndices.Count > 0);
                 mnuEditNote.Enabled = anySel;
+                mnuHardBlock.Enabled = anySel;
+
+                bool anyValidRemoteIp = false;
+                foreach (ListViewItem item in list.SelectedItems)
+                {
+                    if (TryParsePublicOrLanIp(item.SubItems[COL_RADDR].Text, out _))
+                    {
+                        anyValidRemoteIp = true;
+                        break;
+                    }
+                }
+                mnuBlockRemoteIp.Enabled = anyValidRemoteIp;
 
                 bool singleSel = (list.SelectedIndices.Count == 1);
                 bool canSchedule = singleSel && !string.IsNullOrEmpty(((ProcessInfo)list.SelectedItems[0].Tag).Path);
                 mnuSchedule.Enabled = canSchedule;
 
                 bool canLanIp = false;
-                if (singleSel)
-                {
-                    string remoteAddr = list.SelectedItems[0].SubItems[6].Text;
-                    if (IPAddress.TryParse(remoteAddr, out IPAddress? ip)
-                        && !ip.Equals(IPAddress.Any)
-                        && !ip.Equals(IPAddress.IPv6Any)
-                        && !IPAddress.IsLoopback(ip))
-                    {
-                        canLanIp = true;
-                    }
-                }
+                if (singleSel && TryParsePublicOrLanIp(list.SelectedItems[0].SubItems[COL_RADDR].Text, out _))
+                    canLanIp = true;
                 mnuConfigureLanIp.Enabled = canLanIp;
+                mnuLookupIpInfo.Enabled = canLanIp;
             };
+
+            var btnExportCsv = new Button
+            {
+                Text = Utils.T("Export CSV", "Xuất CSV"),
+                Size = new Size(90, btnRefresh.Height),
+                Location = new Point(btnRefresh.Left - 404, btnRefresh.Top),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnExportCsv.Click += (_, _) => ExportVisibleConnectionsCsv();
 
             var btnLanManager = new Button
             {
-                Text = "LAN Manager...",
+                Text = Utils.T("LAN Manager...", "Quản lý LAN..."),
                 Size = new Size(102, btnRefresh.Height),
                 Location = new Point(btnRefresh.Left - 308, btnRefresh.Top),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
@@ -120,7 +239,7 @@ namespace pylorak.TinyWall
 
             var btnSchedules = new Button
             {
-                Text = "Schedules...",
+                Text = Utils.T("Schedules...", "Lịch trình..."),
                 Size = new Size(95, btnRefresh.Height),
                 Location = new Point(btnRefresh.Left - 200, btnRefresh.Top),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
@@ -134,7 +253,7 @@ namespace pylorak.TinyWall
 
             var btnHistory = new Button
             {
-                Text = "History...",
+                Text = Utils.T("History...", "Lịch sử..."),
                 Size = new Size(93, btnRefresh.Height),
                 Location = new Point(btnRefresh.Left - 99, btnRefresh.Top),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
@@ -142,20 +261,74 @@ namespace pylorak.TinyWall
             };
             btnHistory.Click += (_, _) => Controller.ShowConnectionHistory();
 
+            this.Controls.Add(btnExportCsv);
             this.Controls.Add(btnLanManager);
             this.Controls.Add(btnSchedules);
             this.Controls.Add(btnHistory);
 
             chkProcessTree = new CheckBox
             {
-                Text = "Process Tree (Parent -> Child)",
-                Location = new Point(tableLayoutPanel1.Right + 16, tableLayoutPanel1.Top + 4),
+                Text = Utils.T("Process Tree (Parent -> Child)", "Cây tiến trình (Cha -> Con)"),
+                Location = new Point(tableLayoutPanel1.Right + 16, tableLayoutPanel1.Top + 2),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
                 AutoSize = true,
                 UseVisualStyleBackColor = true
             };
             chkProcessTree.CheckedChanged += chkProcessTree_CheckedChanged;
             this.Controls.Add(chkProcessTree);
+
+            chkResolveHosts = new CheckBox
+            {
+                Text = Utils.T("Resolve Hostnames", "Phân giải tên miền"),
+                Location = new Point(tableLayoutPanel1.Right + 216, tableLayoutPanel1.Top + 2),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            chkResolveHosts.CheckedChanged += (_, _) =>
+            {
+                if (EnableListUpdate)
+                    UpdateList();
+            };
+            this.Controls.Add(chkResolveHosts);
+
+            chkAutoRefresh = new CheckBox
+            {
+                Text = Utils.T("Auto-refresh", "Tự làm mới"),
+                Location = new Point(tableLayoutPanel1.Right + 358, tableLayoutPanel1.Top + 2),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            numRefreshSec = new NumericUpDown
+            {
+                Location = new Point(tableLayoutPanel1.Right + 452, tableLayoutPanel1.Top),
+                Size = new Size(46, 22),
+                Minimum = 2,
+                Maximum = 60,
+                Value = 3,
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+            };
+            var lblSec = new Label
+            {
+                Text = "s",
+                Location = new Point(tableLayoutPanel1.Right + 502, tableLayoutPanel1.Top + 3),
+                AutoSize = true,
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+            };
+
+            autoRefreshTimer = new System.Windows.Forms.Timer(this.components);
+            chkAutoRefresh.CheckedChanged += (_, _) => UpdateAutoRefreshTimer();
+            numRefreshSec.ValueChanged += (_, _) => UpdateAutoRefreshTimer();
+            autoRefreshTimer.Tick += (_, _) =>
+            {
+                if (!contextMenuOpen && EnableListUpdate)
+                    UpdateList();
+            };
+
+            this.Controls.Add(chkAutoRefresh);
+            this.Controls.Add(numRefreshSec);
+            this.Controls.Add(lblSec);
         }
 
         private void btnClose_Click(object sender, EventArgs e)
@@ -215,6 +388,13 @@ namespace pylorak.TinyWall
                 return;
             }
 
+            // Preserve current selection & scroll position across auto-refreshes
+            var selectedKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ListViewItem sel in list.SelectedItems)
+                selectedKeys.Add(GetSelectionKey(sel));
+            int prevTopIndex = list.TopItem?.Index ?? -1;
+
+            int myGen = Interlocked.Increment(ref updateGeneration);
             IconScanner.CancelScan();
             var fwLogRequest = GlobalInstances.Controller.BeginReadFwLog();
 
@@ -408,6 +588,19 @@ namespace pylorak.TinyWall
                 }
             }
 
+            int totalCollected = itemColl.Count;
+            string filterQuery = txtFilter.Text.Trim();
+            if (filterQuery.Length > 0)
+            {
+                var filtered = new List<ListViewItem>(itemColl.Count);
+                foreach (var li in itemColl)
+                {
+                    if (MatchesFilter(li, filterQuery))
+                        filtered.Add(li);
+                }
+                itemColl = filtered;
+            }
+
             if (chkProcessTree.Checked && (procSnapshotMap != null))
             {
                 itemColl = BuildProcessTreeItems(itemColl, procSnapshotMap, procCache, packageList, servicePids);
@@ -422,10 +615,249 @@ namespace pylorak.TinyWall
             list.BeginUpdate();
             list.Items.Clear();
             list.Items.AddRange(itemColl.ToArray());
+            if (selectedKeys.Count > 0)
+            {
+                foreach (ListViewItem li in list.Items)
+                {
+                    if (selectedKeys.Contains(GetSelectionKey(li)))
+                        li.Selected = true;
+                }
+            }
+            if ((prevTopIndex >= 0) && (prevTopIndex < list.Items.Count))
+            {
+                try { list.TopItem = list.Items[prevTopIndex]; } catch { }
+            }
             list.EndUpdate();
+
+            lblFilterCount.Text = (filterQuery.Length > 0)
+                ? Utils.T($"Showing {itemColl.Count:N0} / {totalCollected:N0} connections", $"Đang hiện {itemColl.Count:N0} / {totalCollected:N0} kết nối")
+                : Utils.T($"{totalCollected:N0} connection(s)", $"{totalCollected:N0} kết nối");
 
             // Load process icons asynchronously
             IconScanner.Rescan(itemColl, list, IconList);
+
+            if (chkResolveHosts.Checked)
+                StartBackgroundReverseDns(itemColl, myGen);
+            StartBackgroundTrustInspection(itemColl, myGen);
+        }
+
+        private static string GetSelectionKey(ListViewItem li)
+        {
+            var pi = (ProcessInfo)li.Tag;
+            string proto = li.SubItems.Count > COL_PROTOCOL ? li.SubItems[COL_PROTOCOL].Text : string.Empty;
+            string lport = li.SubItems.Count > COL_LPORT ? li.SubItems[COL_LPORT].Text.Trim() : string.Empty;
+            string raddr = li.SubItems.Count > COL_RADDR ? li.SubItems[COL_RADDR].Text : string.Empty;
+            string rport = li.SubItems.Count > COL_RPORT ? li.SubItems[COL_RPORT].Text.Trim() : string.Empty;
+            string state = li.SubItems.Count > COL_STATE ? li.SubItems[COL_STATE].Text : string.Empty;
+            return $"{pi.Pid}|{proto}|{lport}|{raddr}|{rport}|{state}";
+        }
+
+        private static bool MatchesFilter(ListViewItem li, string query)
+        {
+            var pi = (ProcessInfo)li.Tag;
+            if (!string.IsNullOrEmpty(pi.Path) && (pi.Path.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0))
+                return true;
+
+            for (int i = 0; i < li.SubItems.Count; ++i)
+            {
+                string txt = li.SubItems[i].Text;
+                if (!string.IsNullOrEmpty(txt) && (txt.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool TryParsePublicOrLanIp(string text, out IPAddress? ip)
+        {
+            if (IPAddress.TryParse(text?.Trim(), out IPAddress? parsed)
+                && !parsed.Equals(IPAddress.Any)
+                && !parsed.Equals(IPAddress.IPv6Any)
+                && !IPAddress.IsLoopback(parsed))
+            {
+                ip = parsed;
+                return true;
+            }
+            ip = null;
+            return false;
+        }
+
+        private void StartBackgroundReverseDns(List<ListViewItem> displayedItems, int generation)
+        {
+            var ipsToCheck = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var li in displayedItems)
+            {
+                if (li.SubItems.Count <= COL_RHOST)
+                    continue;
+
+                string ipStr = li.SubItems[COL_RADDR].Text.Trim();
+                if (TryParsePublicOrLanIp(ipStr, out _) && seen.Add(ipStr))
+                    ipsToCheck.Add(ipStr);
+            }
+
+            if (ipsToCheck.Count == 0)
+                return;
+
+            _ = Task.Run(async () =>
+            {
+                var fwdDns = DnsCacheResolver.SnapshotIpToDomainMap();
+                var rdnsNeeded = new List<string>();
+                foreach (string ipStr in ipsToCheck)
+                {
+                    if (!fwdDns.ContainsKey(ipStr) && !ReverseDnsCache.ContainsKey(ipStr))
+                        rdnsNeeded.Add(ipStr);
+                }
+
+                if (rdnsNeeded.Count > 0)
+                {
+                    using var sem = new SemaphoreSlim(6);
+                    var tasks = new List<Task>(rdnsNeeded.Count);
+                    foreach (string ipStr in rdnsNeeded)
+                    {
+                        if (Volatile.Read(ref updateGeneration) != generation)
+                            break;
+
+                        tasks.Add(Task.Run(async () =>
+                        {
+                            await sem.WaitAsync().ConfigureAwait(false);
+                            try
+                            {
+                                if (Volatile.Read(ref updateGeneration) != generation)
+                                    return;
+
+                                string host = string.Empty;
+                                try
+                                {
+                                    var lookupTask = Dns.GetHostEntryAsync(ipStr);
+                                    var completed = await Task.WhenAny(lookupTask, Task.Delay(2500)).ConfigureAwait(false);
+                                    if (completed == lookupTask)
+                                    {
+                                        var entry = await lookupTask.ConfigureAwait(false);
+                                        if (!string.IsNullOrWhiteSpace(entry.HostName)
+                                            && !string.Equals(entry.HostName, ipStr, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            host = entry.HostName;
+                                        }
+                                    }
+                                }
+                                catch { }
+
+                                ReverseDnsCache[ipStr] = host;
+                            }
+                            finally
+                            {
+                                sem.Release();
+                            }
+                        }));
+                    }
+
+                    await Task.WhenAll(tasks).ConfigureAwait(false);
+                }
+
+                if (this.IsDisposed || !this.IsHandleCreated || (Volatile.Read(ref updateGeneration) != generation))
+                    return;
+
+                try
+                {
+                    this.BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (this.IsDisposed || (updateGeneration != generation))
+                            return;
+
+                        list.BeginUpdate();
+                        try
+                        {
+                            foreach (ListViewItem li in list.Items)
+                            {
+                                if (li.SubItems.Count <= COL_RHOST)
+                                    continue;
+
+                                string ipStr = li.SubItems[COL_RADDR].Text.Trim();
+                                if (fwdDns.TryGetValue(ipStr, out string? domain) && !string.IsNullOrEmpty(domain))
+                                {
+                                    li.SubItems[COL_RHOST].Text = domain;
+                                }
+                                else if (ReverseDnsCache.TryGetValue(ipStr, out string? host) && !string.IsNullOrEmpty(host))
+                                {
+                                    li.SubItems[COL_RHOST].Text = host;
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            list.EndUpdate();
+                        }
+                    });
+                }
+                catch { }
+            });
+        }
+
+        private void StartBackgroundTrustInspection(List<ListViewItem> displayedItems, int generation)
+        {
+            var pathsToInspect = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var li in displayedItems)
+            {
+                var pi = (ProcessInfo)li.Tag;
+                if (!string.IsNullOrEmpty(pi.Path) && !BinaryTrustCache.TryGetCached(pi.Path, out _) && seen.Add(pi.Path))
+                    pathsToInspect.Add(pi.Path);
+            }
+
+            if (pathsToInspect.Count == 0)
+                return;
+
+            _ = Task.Run(() =>
+            {
+                foreach (string p in pathsToInspect)
+                {
+                    if (Volatile.Read(ref updateGeneration) != generation)
+                        return;
+                    BinaryTrustCache.GetOrInspect(p);
+                }
+
+                if (this.IsDisposed || !this.IsHandleCreated || (Volatile.Read(ref updateGeneration) != generation))
+                    return;
+
+                try
+                {
+                    this.BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (this.IsDisposed || (updateGeneration != generation))
+                            return;
+
+                        bool isDark = (DarkMode != null) && DarkMode.IsDarkMode;
+                        list.BeginUpdate();
+                        try
+                        {
+                            foreach (ListViewItem li in list.Items)
+                            {
+                                if (li.SubItems.Count <= COL_SIGNER)
+                                    continue;
+
+                                var pi = (ProcessInfo)li.Tag;
+                                if (BinaryTrustCache.TryGetCached(pi.Path, out var trust))
+                                {
+                                    li.SubItems[COL_SIGNER].Text = trust.DisplayLabel;
+                                    string state = li.SubItems[COL_STATE].Text;
+                                    bool isNormalBack = li.BackColor.IsEmpty || (li.BackColor == list.BackColor);
+                                    if (isNormalBack && !trust.IsTrusted && trust.IsSuspiciousPath && !string.Equals(state, "Process (Parent)", StringComparison.Ordinal))
+                                    {
+                                        li.BackColor = isDark ? Color.FromArgb(62, 52, 22) : Color.FromArgb(255, 248, 214);
+                                    }
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            list.EndUpdate();
+                        }
+                    });
+                }
+                catch { }
+            });
         }
 
         private static uint GetValidParentPid(uint pid, Dictionary<uint, ProcessSnapshotEntry> procMap)
@@ -624,7 +1056,33 @@ namespace pylorak.TinyWall
             li.SubItems.Add(e.UserName);
             li.SubItems.Add(e.CommandLine);
             li.SubItems.Add(ResolveNoteForItem(li).note);
+            li.SubItems.Add(string.Empty); // Remote Host
+            string pSigner = BinaryTrustCache.TryGetCached(e.Path, out var pTrust) ? pTrust.DisplayLabel : string.Empty;
+            li.SubItems.Add(pSigner);
+            ApplyVisualRowStyle(li, false, false, true);
             return li;
+        }
+
+        private void ApplyVisualRowStyle(ListViewItem li, bool isBlocked, bool isListen, bool isParentPlaceholder, bool isSuspiciousUnsigned = false)
+        {
+            bool isDark = (DarkMode != null) && DarkMode.IsDarkMode;
+            if (isBlocked)
+            {
+                li.BackColor = isDark ? Color.FromArgb(68, 28, 28) : Color.FromArgb(255, 232, 232);
+            }
+            else if (isParentPlaceholder)
+            {
+                li.BackColor = isDark ? Color.FromArgb(36, 44, 56) : Color.FromArgb(240, 244, 250);
+            }
+            else if (isSuspiciousUnsigned)
+            {
+                li.BackColor = isDark ? Color.FromArgb(62, 52, 22) : Color.FromArgb(255, 248, 214);
+            }
+
+            if (isListen && !isBlocked && !isParentPlaceholder)
+            {
+                li.ForeColor = isDark ? Color.FromArgb(165, 175, 190) : Color.DimGray;
+            }
         }
 
         private void ConstructListItem(List<ListViewItem> itemColl, ProcessInfo e, string protocol, IPEndPoint localEP, IPEndPoint remoteEP, RemoteNetworkKind netKind, string state, DateTime ts, RuleDirection dir, UwpPackageList uwpList)
@@ -655,6 +1113,19 @@ namespace pylorak.TinyWall
                 li.SubItems.Add(e.UserName);
                 li.SubItems.Add(e.CommandLine);
                 li.SubItems.Add(ResolveNoteForItem(li).note);
+
+                string cachedHost = string.Empty;
+                if (chkResolveHosts.Checked && TryParsePublicOrLanIp(remoteEP.Address.ToString(), out _))
+                    ReverseDnsCache.TryGetValue(remoteEP.Address.ToString(), out cachedHost);
+                li.SubItems.Add(cachedHost ?? string.Empty);
+
+                bool hasTrust = BinaryTrustCache.TryGetCached(e.Path, out var trustInfo);
+                li.SubItems.Add(hasTrust ? trustInfo.DisplayLabel : string.Empty);
+
+                bool isBlocked = (dir != RuleDirection.Invalid);
+                bool isListen = !isBlocked && string.Equals(state, "Listen", StringComparison.OrdinalIgnoreCase);
+                bool isSuspicious = hasTrust && !trustInfo.IsTrusted && trustInfo.IsSuspiciousPath;
+                ApplyVisualRowStyle(li, isBlocked, isListen, false, isSuspicious);
                 itemColl.Add(li);
             }
             catch
@@ -722,8 +1193,17 @@ namespace pylorak.TinyWall
             UpdateList();
         }
 
+        private void UpdateAutoRefreshTimer()
+        {
+            autoRefreshTimer.Interval = (int)numRefreshSec.Value * 1000;
+            autoRefreshTimer.Enabled = chkAutoRefresh.Checked && EnableListUpdate;
+        }
+
         private void ConnectionsForm_FormClosing(object sender, FormClosingEventArgs e)
         {
+            autoRefreshTimer.Stop();
+            Interlocked.Increment(ref updateGeneration);
+
             ActiveConfig.Controller.ConnFormWindowState = this.WindowState;
             if (this.WindowState == FormWindowState.Normal)
             {
@@ -743,6 +1223,9 @@ namespace pylorak.TinyWall
             ActiveConfig.Controller.ConnFormShowInternet = this.chkShowInternet.Checked;
             ActiveConfig.Controller.ConnFormShowLocal = this.chkShowLocal.Checked;
             ActiveConfig.Controller.ConnFormProcessTree = this.chkProcessTree.Checked;
+            ActiveConfig.Controller.ConnFormAutoRefresh = this.chkAutoRefresh.Checked;
+            ActiveConfig.Controller.ConnFormRefreshSeconds = (int)this.numRefreshSec.Value;
+            ActiveConfig.Controller.ConnFormResolveHostnames = this.chkResolveHosts.Checked;
 
             ActiveConfig.Controller.ConnFormColumnWidths.Clear();
             foreach (ColumnHeader col in list.Columns)
@@ -776,6 +1259,12 @@ namespace pylorak.TinyWall
             this.chkShowInternet.Checked = ActiveConfig.Controller.ConnFormShowInternet;
             this.chkShowLocal.Checked = ActiveConfig.Controller.ConnFormShowLocal;
             this.chkProcessTree.Checked = ActiveConfig.Controller.ConnFormProcessTree;
+            int refSec = ActiveConfig.Controller.ConnFormRefreshSeconds;
+            if (refSec < (int)this.numRefreshSec.Minimum || refSec > (int)this.numRefreshSec.Maximum)
+                refSec = 3;
+            this.numRefreshSec.Value = refSec;
+            this.chkAutoRefresh.Checked = ActiveConfig.Controller.ConnFormAutoRefresh;
+            this.chkResolveHosts.Checked = ActiveConfig.Controller.ConnFormResolveHostnames;
 
             foreach (ColumnHeader col in list.Columns)
             {
@@ -784,6 +1273,7 @@ namespace pylorak.TinyWall
             }
 
             EnableListUpdate = true;
+            UpdateAutoRefreshTimer();
             UpdateList();
         }
 
@@ -963,12 +1453,12 @@ namespace pylorak.TinyWall
             }
             else
             {
-                summary = $"{list.SelectedItems.Count} selected connections";
+                summary = Utils.T($"{list.SelectedItems.Count} selected connections", $"Đã chọn {list.SelectedItems.Count} kết nối");
             }
 
             using var dlg = new Form
             {
-                Text = "Connection Note - TinyWall",
+                Text = Utils.T("Connection Note - TinyWall", "Ghi chú kết nối - TinyWall"),
                 Icon = Resources.Icons.firewall,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 MaximizeBox = false,
@@ -986,7 +1476,7 @@ namespace pylorak.TinyWall
                 AutoEllipsis = true
             };
 
-            var lblNote = new Label { Text = "Note:", Location = new Point(14, 42), AutoSize = true };
+            var lblNote = new Label { Text = Utils.T("Note:", "Ghi chú:"), Location = new Point(14, 42), AutoSize = true };
             var txtNote = new TextBox
             {
                 Location = new Point(14, 62),
@@ -996,14 +1486,14 @@ namespace pylorak.TinyWall
 
             var rbConn = new RadioButton
             {
-                Text = "This connection (App + Protocol + Target Endpoint)",
+                Text = Utils.T("This connection (App + Protocol + Target Endpoint)", "Kết nối này (Ứng dụng + Giao thức + Đích)"),
                 Location = new Point(14, 96),
                 AutoSize = true,
                 Checked = (matchedScope == 0)
             };
             var rbIp = new RadioButton
             {
-                Text = $"Remote IP ({firstIpKey.Replace("ip|", string.Empty)})",
+                Text = Utils.T($"Remote IP ({firstIpKey.Replace("ip|", string.Empty)})", $"IP đích ({firstIpKey.Replace("ip|", string.Empty)})"),
                 Location = new Point(14, 120),
                 AutoSize = true,
                 Enabled = allowIpScope,
@@ -1011,7 +1501,7 @@ namespace pylorak.TinyWall
             };
             var rbApp = new RadioButton
             {
-                Text = "Application (all connections for this app)",
+                Text = Utils.T("Application (all connections for this app)", "Ứng dụng (mọi kết nối của ứng dụng này)"),
                 Location = new Point(14, 144),
                 AutoSize = true,
                 Checked = (matchedScope == 2) || (!rbConn.Checked && !rbIp.Checked)
@@ -1019,13 +1509,13 @@ namespace pylorak.TinyWall
 
             var btnClear = new Button
             {
-                Text = "Clear Note",
+                Text = Utils.T("Clear Note", "Xóa ghi chú"),
                 Location = new Point(14, 176),
                 Size = new Size(92, 28)
             };
             var btnOk = new Button
             {
-                Text = "OK",
+                Text = Utils.T("OK", "Đồng ý"),
                 DialogResult = DialogResult.OK,
                 Location = new Point(272, 176),
                 Size = new Size(82, 28),
@@ -1034,7 +1524,7 @@ namespace pylorak.TinyWall
             };
             var btnCancel = new Button
             {
-                Text = "Cancel",
+                Text = Utils.T("Cancel", "Hủy"),
                 DialogResult = DialogResult.Cancel,
                 Location = new Point(364, 176),
                 Size = new Size(82, 28),
@@ -1078,6 +1568,185 @@ namespace pylorak.TinyWall
 
             ActiveConfig.Controller.Save();
             RefreshAllNoteCells();
+        }
+
+        private void ExportVisibleConnectionsCsv()
+        {
+            var headers = new List<string>(list.Columns.Count);
+            foreach (ColumnHeader col in list.Columns)
+                headers.Add(col.Text);
+
+            var rows = new List<string[]>(list.Items.Count);
+            foreach (ListViewItem li in list.Items)
+            {
+                var row = new string[list.Columns.Count];
+                for (int i = 0; i < row.Length; ++i)
+                    row[i] = (i < li.SubItems.Count) ? li.SubItems[i].Text.Trim() : string.Empty;
+                rows.Add(row);
+            }
+
+            CsvExportHelper.ExportWithDialog(this, $"tinywall-connections-{DateTime.Now:yyyyMMdd-HHmmss}.csv", headers, rows);
+        }
+
+        private void BlockSelectedRemoteIps()
+        {
+            if (list.SelectedItems.Count == 0)
+                return;
+
+            var ipsToAdd = new List<string>();
+            foreach (ListViewItem li in list.SelectedItems)
+            {
+                if (TryParsePublicOrLanIp(li.SubItems[COL_RADDR].Text, out IPAddress? ip) && (ip != null))
+                {
+                    string ipStr = ip.ToString();
+                    if (!ipsToAdd.Contains(ipStr, StringComparer.OrdinalIgnoreCase))
+                        ipsToAdd.Add(ipStr);
+                }
+            }
+
+            if (ipsToAdd.Count == 0)
+                return;
+
+            if (MessageBox.Show(
+                this,
+                Utils.T($"Add {ipsToAdd.Count} IP(s) to Blocklist (In & Out block)?\r\n{string.Join(", ", ipsToAdd)}", $"Thêm {ipsToAdd.Count} IP vào danh sách chặn (Chặn In & Out)?\r\n{string.Join(", ", ipsToAdd)}"),
+                Resources.Messages.TinyWall,
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            if (!Controller.EnsureUnlockedServer())
+                return;
+
+            var confCopy = Utils.DeepClone(ActiveConfig.Service);
+            confCopy.Blocklists.EnableBlocklists = true;
+
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var merged = new List<string>();
+            foreach (var part in (confCopy.Blocklists.CustomBlockedIps ?? string.Empty).Split(new[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string trimmed = part.Trim();
+                if ((trimmed.Length > 0) && existing.Add(trimmed))
+                    merged.Add(trimmed);
+            }
+            foreach (string ip in ipsToAdd)
+            {
+                if (existing.Add(ip))
+                    merged.Add(ip);
+            }
+
+            confCopy.Blocklists.CustomBlockedIps = string.Join(",", merged);
+            Controller.ApplyFirewallSettings(confCopy);
+            UpdateList();
+        }
+
+        private void HardBlockSelectedApps()
+        {
+            if (list.SelectedItems.Count == 0)
+                return;
+
+            if (!Controller.EnsureUnlockedServer())
+                return;
+
+            var exceptions = new List<FirewallExceptionV3>();
+            foreach (ListViewItem li in list.SelectedItems)
+            {
+                var pi = (ProcessInfo)li.Tag;
+                if (string.IsNullOrEmpty(pi.Path))
+                    continue;
+
+                ExceptionSubject subj = pi.Package.HasValue
+                    ? new AppContainerSubject(pi.Package.Value)
+                    : (pi.Services.Count > 0
+                        ? new ServiceSubject(pi.Path, pi.Services.First())
+                        : new ExecutableSubject(pi.Path));
+
+                if (!exceptions.Any(ex => ex.Subject.Equals(subj)))
+                    exceptions.Add(new FirewallExceptionV3(subj, HardBlockPolicy.Instance));
+            }
+
+            if (exceptions.Count == 0)
+                return;
+
+            Controller.AddExceptions(exceptions, false);
+            UpdateList();
+        }
+
+        private async Task LookupSelectedIpInfoAsync()
+        {
+            if (list.SelectedItems.Count != 1)
+                return;
+
+            string ipText = list.SelectedItems[0].SubItems[COL_RADDR].Text.Trim();
+            if (!TryParsePublicOrLanIp(ipText, out IPAddress? ip) || (ip == null))
+                return;
+
+            string infoText;
+            var fwdMap = DnsCacheResolver.SnapshotIpToDomainMap();
+            fwdMap.TryGetValue(ip.ToString(), out string? fwdDomain);
+            string rdns = string.Empty;
+            try
+            {
+                var entry = await Dns.GetHostEntryAsync(ip.ToString());
+                rdns = entry.HostName ?? string.Empty;
+            }
+            catch { }
+
+            try
+            {
+                using var resp = await GeoIpHttpClient.GetAsync($"https://ipwho.is/{Uri.EscapeDataString(ip.ToString())}");
+                string json = await resp.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                bool ok = !root.TryGetProperty("success", out var succProp) || succProp.GetBoolean();
+                if (!ok)
+                {
+                    string msg = root.TryGetProperty("message", out var msgP) ? (msgP.GetString() ?? Utils.T("Reserved / Private IP", "IP nội bộ / dành riêng")) : Utils.T("Lookup unavailable", "Không thể tra cứu");
+                    infoText =
+                        $"IP: {ip}\r\n" +
+                        $"{Utils.T("Forward DNS (Cache)", "DNS xuôi (Bộ nhớ đệm)")}: {(string.IsNullOrEmpty(fwdDomain) ? Utils.T("(none)", "(không có)") : fwdDomain)}\r\n" +
+                        $"{Utils.T("Reverse DNS", "DNS ngược")}: {(string.IsNullOrEmpty(rdns) ? Utils.T("(none)", "(không có)") : rdns)}\r\n" +
+                        $"{Utils.T("Details", "Chi tiết")}: {msg}";
+                }
+                else
+                {
+                    string country = root.TryGetProperty("country", out var cP) ? (cP.GetString() ?? "") : "";
+                    string region = root.TryGetProperty("region", out var rP) ? (rP.GetString() ?? "") : "";
+                    string city = root.TryGetProperty("city", out var ciP) ? (ciP.GetString() ?? "") : "";
+                    string isp = "";
+                    string org = "";
+                    string asn = "";
+                    if (root.TryGetProperty("connection", out var connP) && connP.ValueKind == JsonValueKind.Object)
+                    {
+                        if (connP.TryGetProperty("isp", out var ispP)) isp = ispP.GetString() ?? "";
+                        if (connP.TryGetProperty("org", out var orgP)) org = orgP.GetString() ?? "";
+                        if (connP.TryGetProperty("asn", out var asnP)) asn = asnP.ToString();
+                    }
+
+                    infoText =
+                        $"{Utils.T("IP Address", "Địa chỉ IP")}: {ip}\r\n" +
+                        $"{Utils.T("Forward DNS (Cache)", "DNS xuôi (Bộ nhớ đệm)")}: {(string.IsNullOrEmpty(fwdDomain) ? Utils.T("(none)", "(không có)") : fwdDomain)}\r\n" +
+                        $"{Utils.T("Reverse DNS", "DNS ngược")}: {(string.IsNullOrEmpty(rdns) ? Utils.T("(none)", "(không có)") : rdns)}\r\n" +
+                        $"{Utils.T("Location", "Vị trí")}: {string.Join(", ", new[] { city, region, country }.Where(s => !string.IsNullOrWhiteSpace(s)))}\r\n" +
+                        $"ISP: {isp}\r\n" +
+                        $"{Utils.T("Organization", "Tổ chức")}: {org}\r\n" +
+                        $"ASN: {asn}";
+                }
+            }
+            catch (Exception ex)
+            {
+                infoText =
+                    $"IP: {ip}\r\n" +
+                    $"{Utils.T("Forward DNS (Cache)", "DNS xuôi (Bộ nhớ đệm)")}: {(string.IsNullOrEmpty(fwdDomain) ? Utils.T("(none)", "(không có)") : fwdDomain)}\r\n" +
+                    $"{Utils.T("Reverse DNS", "DNS ngược")}: {(string.IsNullOrEmpty(rdns) ? Utils.T("(none)", "(không có)") : rdns)}\r\n" +
+                    $"{Utils.T("Geo/WHOIS lookup failed", "Tra cứu Geo/WHOIS thất bại")}: {ex.Message}";
+            }
+
+            if (!this.IsDisposed)
+                MessageBox.Show(this, infoText, Utils.T($"IP Info - {ip}", $"Thông tin IP - {ip}"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void mnuConfigureLanIp_Click(object? sender, EventArgs e)

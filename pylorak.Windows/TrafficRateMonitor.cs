@@ -1,72 +1,124 @@
-﻿using System;
-using System.Security;
+using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security;
 using pylorak.Utilities;
 
 namespace pylorak.Windows
 {
     class TrafficRateMonitor : Disposable
     {
-        private readonly IntPtr hQuery;
-        private readonly IntPtr hTxCounter;
-        private readonly IntPtr hRxCounter;
-        private byte[] buffer = Array.Empty<byte>();
+        private ulong lastInOctets;
+        private ulong lastOutOctets;
+        private long lastTimestampTicks;
+        private bool hasBaseline;
 
         public TrafficRateMonitor()
         {
-            _ = NativeMethods.PdhOpenQuery(null, IntPtr.Zero, out hQuery);
-            _ = NativeMethods.PdhAddEnglishCounter(hQuery, "\\Network Interface(*)\\Bytes Sent/Sec", IntPtr.Zero, out hTxCounter);
-            _ = NativeMethods.PdhAddEnglishCounter(hQuery, "\\Network Interface(*)\\Bytes Received/Sec", IntPtr.Zero, out hRxCounter);
-            _ = NativeMethods.PdhCollectQueryData(hQuery);
+            ResetBaseline();
+        }
+
+        public double SecondsSinceLastSample
+            => hasBaseline ? ((double)(Stopwatch.GetTimestamp() - lastTimestampTicks) / Stopwatch.Frequency) : double.MaxValue;
+
+        public void ResetBaseline()
+        {
+            if (TryReadTotalOctets(out ulong inOct, out ulong outOct))
+            {
+                lastInOctets = inOct;
+                lastOutOctets = outOct;
+                lastTimestampTicks = Stopwatch.GetTimestamp();
+                hasBaseline = true;
+            }
+            else
+            {
+                hasBaseline = false;
+            }
+            BytesSentPerSec = 0;
+            BytesReceivedPerSec = 0;
         }
 
         public void Update()
         {
-            _ = NativeMethods.PdhCollectQueryData(hQuery);
-            BytesSentPerSec = ReadLongCounter(hTxCounter);
-            BytesReceivedPerSec = ReadLongCounter(hRxCounter);
-        }
+            if (!TryReadTotalOctets(out ulong inOct, out ulong outOct))
+                throw new InvalidOperationException("Failed to query network interface statistics via GetIfTable2.");
 
-        private long ReadLongCounter(IntPtr hCounter)
-        {
-            const int PDH_CSTATUS_VALID_DATA = 0;
-            const int PDH_CSTATUS_NEW_DATA = 1;
-
-            long ret = 0;
-
-            int size = 0;
-            int count = 0;
-            _ = NativeMethods.PdhGetFormattedCounterArray(hCounter, PDH_FMT.LARGE | PDH_FMT.NOSCALE | PDH_FMT.NOCAP100, ref size, ref count, IntPtr.Zero);
-
-            if (size > buffer.Length)
-                buffer = new byte[size];
-
-            unsafe
+            long nowTicks = Stopwatch.GetTimestamp();
+            if (!hasBaseline)
             {
-                fixed (byte* bufferPtr = buffer)
-                {
-                    _ = NativeMethods.PdhGetFormattedCounterArray(hCounter, PDH_FMT.LARGE | PDH_FMT.NOSCALE | PDH_FMT.NOCAP100, ref size, ref count, (IntPtr)bufferPtr);
-
-                    int stride = (IntPtr.Size == 8) ? 24 : 16;
-                    int statusOffset = IntPtr.Size;
-                    int largeValueOffset = IntPtr.Size * 2;
-                    for (int i = 0; i < count; ++i)
-                    {
-#if false
-                        PDH_FMT_COUNTERVALUE_ITEM item = (PDH_FMT_COUNTERVALUE_ITEM)Marshal.PtrToStructure((IntPtr)(bufferPtr + i * stride), typeof(PDH_FMT_COUNTERVALUE_ITEM));
-                        ret += item.FmtValue.largeValue;
-#else
-                        byte* itemPtr = bufferPtr + i * stride;
-                        int CStatus = *(int*)(itemPtr + statusOffset);
-                        if ((CStatus == PDH_CSTATUS_NEW_DATA) || (CStatus == PDH_CSTATUS_VALID_DATA))
-                            ret += *(long*)(itemPtr + largeValueOffset);
-#endif
-                    }
-
-                }
+                lastInOctets = inOct;
+                lastOutOctets = outOct;
+                lastTimestampTicks = nowTicks;
+                hasBaseline = true;
+                BytesSentPerSec = 0;
+                BytesReceivedPerSec = 0;
+                return;
             }
 
-            return ret;
+            double elapsedSec = (double)(nowTicks - lastTimestampTicks) / Stopwatch.Frequency;
+            if (elapsedSec < 0.05)
+                return;
+
+            ulong deltaIn = (inOct >= lastInOctets) ? (inOct - lastInOctets) : 0;
+            ulong deltaOut = (outOct >= lastOutOctets) ? (outOct - lastOutOctets) : 0;
+
+            BytesReceivedPerSec = (long)(deltaIn / elapsedSec);
+            BytesSentPerSec = (long)(deltaOut / elapsedSec);
+
+            lastInOctets = inOct;
+            lastOutOctets = outOct;
+            lastTimestampTicks = nowTicks;
+        }
+
+        private static bool TryReadTotalOctets(out ulong totalIn, out ulong totalOut)
+        {
+            totalIn = 0;
+            totalOut = 0;
+
+            IntPtr tablePtr = IntPtr.Zero;
+            if (NativeMethods.GetIfTable2(out tablePtr) != 0 || tablePtr == IntPtr.Zero)
+                return false;
+
+            try
+            {
+                // MIB_IF_TABLE2: ULONG NumEntries (4 bytes) + 4 bytes padding before 8-byte-aligned MIB_IF_ROW2[0]
+                const int TableHeaderSize = 8;
+                const int RowSize = 1352;
+                const int OffType = 1128;
+                const int OffFlags = 1152;
+                const int OffOperStatus = 1156;
+                const int OffInOctets = 1208;
+                const int OffOutOctets = 1280;
+                const uint IF_TYPE_SOFTWARE_LOOPBACK = 24;
+                const int IfOperStatusUp = 1;
+                const byte FlagFilterInterface = 0x02;
+
+                int count = Marshal.ReadInt32(tablePtr, 0);
+                for (int i = 0; i < count; ++i)
+                {
+                    IntPtr row = IntPtr.Add(tablePtr, TableHeaderSize + i * RowSize);
+                    byte flags = Marshal.ReadByte(row, OffFlags);
+                    if ((flags & FlagFilterInterface) != 0)
+                        continue;
+
+                    int operStatus = Marshal.ReadInt32(row, OffOperStatus);
+                    if (operStatus != IfOperStatusUp)
+                        continue;
+
+                    uint ifType = (uint)Marshal.ReadInt32(row, OffType);
+                    if (ifType == IF_TYPE_SOFTWARE_LOOPBACK)
+                        continue;
+
+                    totalIn += (ulong)Marshal.ReadInt64(row, OffInOctets);
+                    totalOut += (ulong)Marshal.ReadInt64(row, OffOutOctets);
+                }
+
+                return true;
+            }
+            finally
+            {
+                NativeMethods.FreeMibTable(tablePtr);
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -74,75 +126,20 @@ namespace pylorak.Windows
             if (IsDisposed)
                 return;
 
-            if (disposing)
-            {
-                // Release managed resources
-            }
-
-            _ = NativeMethods.PdhCloseQuery(hQuery);
             base.Dispose(disposing);
         }
 
         public long BytesSentPerSec { get; private set; }
         public long BytesReceivedPerSec { get; private set; }
 
-#if false   // Not used due to inability to compile without platform-dependence
-        [StructLayout(LayoutKind.Explicit)]
-        private struct PDH_FMT_COUNTERVALUE
-        {
-            const int PTRSIZE = IntPtr.Size;    // the problematic line
-
-            [FieldOffset(0)]
-            public int CStatus;
-            [FieldOffset(PTRSIZE)]
-            public int longValue;
-            [FieldOffset(PTRSIZE)]
-            public double doubleValue;
-            [FieldOffset(PTRSIZE)]
-            public long largeValue;
-            [FieldOffset(PTRSIZE)]
-            public IntPtr AnsiStringValue;
-            [FieldOffset(PTRSIZE)]
-            public IntPtr WideStringValue;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct PDH_FMT_COUNTERVALUE_ITEM
-        {
-            [MarshalAs(UnmanagedType.LPWStr)]
-            public string szName;
-            public PDH_FMT_COUNTERVALUE FmtValue;
-        }
-#endif
-
-        [Flags]
-        private enum PDH_FMT
-        {
-            DOUBLE = 0x00000200,
-            LARGE = 0x00000400,
-            LONG = 0x00000100,
-            NOSCALE = 0x00001000,
-            NOCAP100 = 0x00008000,
-            Scale1000 = 0x00002000
-        }
-
         [SuppressUnmanagedCodeSecurity]
         private static class NativeMethods
         {
-            [DllImport("pdh", CharSet = CharSet.Unicode)]
-            public static extern int PdhOpenQuery(string? szDataSource, IntPtr dwUserData, [Out] out IntPtr phQuery);
+            [DllImport("iphlpapi.dll")]
+            public static extern int GetIfTable2(out IntPtr Table);
 
-            [DllImport("pdh", CharSet = CharSet.Unicode)]
-            public static extern int PdhAddEnglishCounter(IntPtr hQuery, string szFullCounterPath, IntPtr dwUserData, [Out] out IntPtr phCounter);
-
-            [DllImport("pdh", CharSet = CharSet.Unicode)]
-            public static extern int PdhCollectQueryData(IntPtr hQuery);
-
-            [DllImport("pdh", CharSet = CharSet.Unicode)]
-            public static extern int PdhGetFormattedCounterArray(IntPtr hCounter, PDH_FMT dwFormat, ref int lpdwBufferSize, ref int lpdwItemCount, IntPtr ItemBuffer);
-
-            [DllImport("pdh", CharSet = CharSet.Unicode)]
-            public static extern int PdhCloseQuery(IntPtr hQuery);
+            [DllImport("iphlpapi.dll")]
+            public static extern void FreeMibTable(IntPtr Memory);
         }
     }
 }

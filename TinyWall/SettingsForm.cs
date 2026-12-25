@@ -43,6 +43,9 @@ namespace pylorak.TinyWall
         private Size IconSize = new((int)Math.Round(16 * Utils.DpiScalingFactor), (int)Math.Round(16 * Utils.DpiScalingFactor));
         private UwpPackageList AppPackageList = new();
 
+        private readonly CheckBox chkNotifyBlockedApp;
+        private readonly CheckBox chkEnableHashGuard;
+
         internal SettingsForm(ServerConfiguration service, ControllerSettings controller)
         {
             InitializeComponent();
@@ -105,7 +108,7 @@ namespace pylorak.TinyWall
 
             var btnEditBlocklists = new Button
             {
-                Text = "Edit Blocklists...",
+                Text = Utils.T("Edit Blocklists...", "Soạn Blocklists..."),
                 Size = new Size(135, 28),
                 UseVisualStyleBackColor = true
             };
@@ -126,6 +129,49 @@ namespace pylorak.TinyWall
                 }
             };
             tabPage1.Controls.Add(btnEditBlocklists);
+
+            chkNotifyBlockedApp = new CheckBox
+            {
+                Text = Utils.T("Notify on blocked outbound app (Out)", "Thông báo khi app bị chặn chiều Ra (Outbound)"),
+                Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 92),
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            tabPage1.Controls.Add(chkNotifyBlockedApp);
+
+            chkEnableHashGuard = new CheckBox
+            {
+                Text = Utils.T("Executable Hash Guard (Block In & Out on change)", "Hash Guard (Chặn Vào & Ra nếu tệp thực thi đổi)"),
+                Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 118),
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            tabPage1.Controls.Add(chkEnableHashGuard);
+
+            var btnBackupZip = new Button
+            {
+                Text = Utils.T("Backup (.zip)...", "Sao lưu (.zip)..."),
+                Location = new Point(584, 47),
+                Size = new Size(122, 36),
+                Image = GlobalInstances.ExportBtnIcon,
+                TextImageRelation = TextImageRelation.ImageBeforeText,
+                UseVisualStyleBackColor = true
+            };
+            btnBackupZip.Click += BtnBackupZip_Click;
+
+            var btnRestoreZip = new Button
+            {
+                Text = Utils.T("Restore (.zip)...", "Khôi phục (.zip)..."),
+                Location = new Point(584, 89),
+                Size = new Size(122, 36),
+                Image = GlobalInstances.ImportBtnIcon,
+                TextImageRelation = TextImageRelation.ImageBeforeText,
+                UseVisualStyleBackColor = true
+            };
+            btnRestoreZip.Click += BtnRestoreZip_Click;
+
+            tabPage4.Controls.Add(btnBackupZip);
+            tabPage4.Controls.Add(btnRestoreZip);
         }
 
         private void ListApplications_DragDrop(object sender, DragEventArgs e)
@@ -166,6 +212,7 @@ namespace pylorak.TinyWall
             {
                 // General page
                 chkAutoUpdateCheck.Checked = TmpConfig.Service.AutoUpdateCheck;
+                chkEnableHashGuard.Checked = TmpConfig.Service.EnableExeHashGuard;
                 chkAskForExceptionDetails.Checked = TmpConfig.Controller.AskForExceptionDetails;
                 chkEnableHotkeys.Checked = TmpConfig.Controller.EnableGlobalHotkeys;
                 comboLanguages.SelectedIndex = 0;
@@ -190,6 +237,7 @@ namespace pylorak.TinyWall
                 }
 
                 // Fill Machine Settings tab
+                chkNotifyBlockedApp.Checked = TmpConfig.Controller.NotifyOnBlockedApp;
                 chkDisplayOffBlock.Checked = TmpConfig.Service.ActiveProfile.DisplayOffBlock;
                 chkLockHostsFile.Checked = TmpConfig.Service.LockHostsFile;
                 chkHostsBlocklist.Checked = TmpConfig.Service.Blocklists.EnableHostsBlocklist;
@@ -394,6 +442,17 @@ namespace pylorak.TinyWall
             m_NewPassword = chkChangePassword.Checked ? txtPassword.Text : null;
 
             // Save settings
+            TmpConfig.Service.EnableExeHashGuard = chkEnableHashGuard.Checked;
+            if (TmpConfig.Service.EnableExeHashGuard)
+            {
+                foreach (var ex in TmpConfig.Service.ActiveProfile.AppExceptions)
+                {
+                    if ((ex.Subject is ExecutableSubject exeSubj) && string.IsNullOrEmpty(exeSubj.ExpectedSha256))
+                        exeSubj.ExpectedSha256 = exeSubj.ComputeCurrentSha256();
+                }
+            }
+
+            TmpConfig.Controller.NotifyOnBlockedApp = chkNotifyBlockedApp.Checked;
             TmpConfig.Controller.AskForExceptionDetails = chkAskForExceptionDetails.Checked;
             TmpConfig.Controller.EnableGlobalHotkeys = chkEnableHotkeys.Checked;
             TmpConfig.Service.AutoUpdateCheck = chkAutoUpdateCheck.Checked;
@@ -583,6 +642,69 @@ namespace pylorak.TinyWall
             btnDonate.BorderStyle = BorderStyle.None;
         }
 
+        private void BtnBackupZip_Click(object? sender, EventArgs e)
+        {
+            using var saveDlg = new SaveFileDialog
+            {
+                Filter = Utils.T("TinyWall Portable Backup (*.zip)|*.zip|All files (*.*)|*.*", "Bản sao lưu TinyWall Portable (*.zip)|*.zip|Tất cả tệp (*.*)|*.*"),
+                DefaultExt = "zip",
+                FileName = $"tinywall-backup-{DateTime.Now:yyyyMMdd-HHmmss}.zip"
+            };
+            if (saveDlg.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            try
+            {
+                PortableBackupHelper.CreateBackupZip(saveDlg.FileName, TmpConfig.Service, TmpConfig.Controller);
+                MessageBox.Show(this, Utils.T($"Full Portable backup saved to {saveDlg.FileName}.", $"Đã lưu toàn bộ bản sao lưu Portable tới {saveDlg.FileName}."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, Utils.T($"Backup failed: {ex.Message}", $"Sao lưu thất bại: {ex.Message}"), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void BtnRestoreZip_Click(object? sender, EventArgs e)
+        {
+            using var openDlg = new OpenFileDialog
+            {
+                Filter = Utils.T("TinyWall Portable Backup (*.zip)|*.zip|All files (*.*)|*.*", "Bản sao lưu TinyWall Portable (*.zip)|*.zip|Tất cả tệp (*.*)|*.*"),
+                CheckFileExists = true
+            };
+            if (openDlg.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            try
+            {
+                PortableBackupHelper.RestoreBackupZip(openDlg.FileName, out var restoredSrv, out var restoredCtrl, out var restoredHosts, out int histCount);
+
+                if ((restoredSrv != null) || (restoredCtrl != null))
+                {
+                    TmpConfig = new ConfigContainer(
+                        restoredSrv ?? TmpConfig.Service,
+                        restoredCtrl ?? TmpConfig.Controller);
+                    TmpConfig.Service.Normalize();
+                    InitSettingsUI();
+                }
+
+                if (restoredHosts != null)
+                    GlobalInstances.Controller.SetCustomHosts(restoredHosts);
+
+                MessageBox.Show(
+                    this,
+                    Utils.T(
+                        $"Backup restored (History entries imported: {histCount:N0}). Click OK to apply firewall & controller settings.",
+                        $"Đã khôi phục bản sao lưu (đã nhập {histCount:N0} mục lịch sử). Nhấn Đồng ý để áp dụng cấu hình tường lửa & bộ điều khiển."),
+                    Resources.Messages.TinyWall,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, Utils.T($"Restore failed: {ex.Message}", $"Khôi phục thất bại: {ex.Message}"), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void btnImport_Click(object sender, EventArgs e)
         {
             ofd.Filter = string.Format(CultureInfo.CurrentCulture, "{0} (*.tws)|*.tws|{1} (*)|*", Resources.Messages.TinyWallSettingsFileFilter, Resources.Messages.AllFilesFileFilter);
@@ -656,6 +778,7 @@ namespace pylorak.TinyWall
             comboLanguages.Items.Add(new IdWithName("ja", "日本語"));
             comboLanguages.Items.Add(new IdWithName("ko", "한국어"));
             comboLanguages.Items.Add(new IdWithName("uk", "Українська"));
+            comboLanguages.Items.Add(new IdWithName("vi", "Tiếng Việt"));
             comboLanguages.Items.Add(new IdWithName("zh", "汉语"));
 
             comboUiTheme.Items.Add(new IdWithName("auto", Resources.Messages.UiThemeAuto));

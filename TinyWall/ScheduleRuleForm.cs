@@ -44,7 +44,7 @@ namespace pylorak.TinyWall
                 }
                 : Utils.DeepClone(rule);
 
-            this.Text = "Schedule Block / Unblock - TinyWall";
+            this.Text = Utils.T("Schedule Block / Unblock (In & Out) - TinyWall", "Lên lịch Chặn / Mở chặn (Vào & Ra) - TinyWall");
             this.Icon = Resources.Icons.firewall;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
@@ -54,7 +54,7 @@ namespace pylorak.TinyWall
             Utils.SetRightToLeft(this);
 
             int y = 14;
-            var lblTarget = new Label { Text = "Target:", Location = new Point(14, y + 3), AutoSize = true };
+            var lblTarget = new Label { Text = Utils.T("Target:", "Đối tượng:"), Location = new Point(14, y + 3), AutoSize = true };
             txtTarget = new TextBox
             {
                 Location = new Point(120, y),
@@ -64,7 +64,7 @@ namespace pylorak.TinyWall
             };
             btnBrowseTarget = new Button
             {
-                Text = "Browse...",
+                Text = Utils.T("Browse...", "Chọn tệp..."),
                 Location = new Point(422, y - 1),
                 Size = new Size(82, 24),
                 Visible = allowChangeTarget
@@ -74,14 +74,14 @@ namespace pylorak.TinyWall
             y += 34;
             chkEnabled = new CheckBox
             {
-                Text = "Enable this schedule",
+                Text = Utils.T("Enable this schedule", "Bật lịch trình này"),
                 Location = new Point(120, y),
                 AutoSize = true,
                 Checked = Rule.Enabled
             };
 
             y += 30;
-            var lblAction = new Label { Text = "Action in schedule:", Location = new Point(14, y + 3), AutoSize = true };
+            var lblAction = new Label { Text = Utils.T("Action in schedule:", "Hành động trong lịch:"), Location = new Point(14, y + 3), AutoSize = true };
             cmbAction = new ComboBox
             {
                 Location = new Point(120, y),
@@ -90,13 +90,13 @@ namespace pylorak.TinyWall
             };
             cmbAction.Items.AddRange(new object[]
             {
-                "Block (deny network access)",
-                "Unblock (allow network access)"
+                Utils.T("Block In & Out (deny all network access)", "Chặn Vào & Ra (cấm mọi truy cập mạng)"),
+                Utils.T("Unblock In & Out (allow TCP/UDP network access)", "Mở chặn Vào & Ra (cho phép truy cập mạng TCP/UDP)")
             });
             cmbAction.SelectedIndex = (Rule.Action == ScheduleAction.Unblock) ? 1 : 0;
 
             y += 32;
-            var lblOutside = new Label { Text = "Outside schedule:", Location = new Point(14, y + 3), AutoSize = true };
+            var lblOutside = new Label { Text = Utils.T("Outside schedule:", "Ngoài khung giờ:"), Location = new Point(14, y + 3), AutoSize = true };
             cmbOutside = new ComboBox
             {
                 Location = new Point(120, y),
@@ -105,29 +105,29 @@ namespace pylorak.TinyWall
             };
             cmbOutside.Items.AddRange(new object[]
             {
-                "Revert (remove scheduled rule)",
-                "Opposite action (Unblock <-> Block)"
+                Utils.T("Revert (remove scheduled rule)", "Hoàn tác (gỡ quy tắc lịch trình)"),
+                Utils.T("Opposite action (Unblock <-> Block In & Out)", "Đảo ngược (Mở chặn <-> Chặn Vào & Ra)")
             });
             cmbOutside.SelectedIndex = (Rule.OutsideBehavior == ScheduleOutsideBehavior.Opposite) ? 1 : 0;
 
             y += 38;
             var grpOnce = new GroupBox
             {
-                Text = "Schedule type",
+                Text = Utils.T("Schedule type", "Loại lịch trình"),
                 Location = new Point(14, y),
                 Size = new Size(490, 200)
             };
 
             rbOnce = new RadioButton
             {
-                Text = "One-time date & time range",
+                Text = Utils.T("One-time date & time range", "Một lần theo ngày & giờ"),
                 Location = new Point(14, 22),
                 AutoSize = true,
                 Checked = (Rule.Kind == ScheduleKind.OnceRange)
             };
             rbOnce.CheckedChanged += (_, _) => UpdateModeControls();
 
-            var lblOnceFrom = new Label { Text = "From:", Location = new Point(32, 50), AutoSize = true };
+            var lblOnceFrom = new Label { Text = Utils.T("From:", "Từ:"), Location = new Point(32, 50), AutoSize = true };
             dtpOnceStart = new DateTimePicker
             {
                 Location = new Point(80, 46),
@@ -137,7 +137,7 @@ namespace pylorak.TinyWall
                 Value = ClampPickerDate(Rule.StartDateTime)
             };
 
-            var lblOnceTo = new Label { Text = "To:", Location = new Point(268, 50), AutoSize = true };
+            var lblOnceTo = new Label { Text = Utils.T("To:", "Đến:"), Location = new Point(268, 50), AutoSize = true };
             dtpOnceEnd = new DateTimePicker
             {
                 Location = new Point(296, 46),
@@ -149,7 +149,7 @@ namespace pylorak.TinyWall
 
             rbRecurring = new RadioButton
             {
-                Text = "Recurring (days of week & time)",
+                Text = Utils.T("Recurring (days of week & time)", "Lặp lại (ngày trong tuần & giờ)"),
                 Location = new Point(14, 84),
                 AutoSize = true,
                 Checked = (Rule.Kind == ScheduleKind.RecurringDays)
@@ -161,7 +161,9 @@ namespace pylorak.TinyWall
                 DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday,
                 DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday
             };
-            string[] dayLabels = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
+            string[] dayLabels = Utils.IsVietnameseUi
+                ? new[] { "T2", "T3", "T4", "T5", "T6", "T7", "CN" }
+                : new[] { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
             for (int i = 0; i < 7; ++i)
             {
                 chkDays[i] = new CheckBox
@@ -175,7 +177,7 @@ namespace pylorak.TinyWall
                 grpOnce.Controls.Add(chkDays[i]);
             }
 
-            var lblRecFrom = new Label { Text = "From:", Location = new Point(32, 146), AutoSize = true };
+            var lblRecFrom = new Label { Text = Utils.T("From:", "Từ:"), Location = new Point(32, 146), AutoSize = true };
             dtpRecStart = new DateTimePicker
             {
                 Location = new Point(80, 142),
@@ -186,7 +188,7 @@ namespace pylorak.TinyWall
                 Value = DateTime.Today.AddSeconds(Math.Max(0, Math.Min(86399, Rule.StartSecondsOfDay)))
             };
 
-            var lblRecTo = new Label { Text = "To:", Location = new Point(210, 146), AutoSize = true };
+            var lblRecTo = new Label { Text = Utils.T("To:", "Đến:"), Location = new Point(210, 146), AutoSize = true };
             dtpRecEnd = new DateTimePicker
             {
                 Location = new Point(240, 142),
@@ -199,7 +201,7 @@ namespace pylorak.TinyWall
 
             var lblRecNote = new Label
             {
-                Text = "(Supports overnight spans, e.g. 22:00:00 - 06:00:00)",
+                Text = Utils.T("(Supports overnight spans, e.g. 22:00:00 - 06:00:00)", "(Hỗ trợ qua đêm, vd: 22:00:00 - 06:00:00)"),
                 Location = new Point(32, 172),
                 AutoSize = true
             };
@@ -212,7 +214,7 @@ namespace pylorak.TinyWall
 
             btnOk = new Button
             {
-                Text = "OK",
+                Text = Utils.T("OK", "Đồng ý"),
                 Location = new Point(332, 355),
                 Size = new Size(82, 28),
                 Image = GlobalInstances.ApplyBtnIcon,
@@ -222,7 +224,7 @@ namespace pylorak.TinyWall
 
             btnCancel = new Button
             {
-                Text = "Cancel",
+                Text = Utils.T("Cancel", "Hủy"),
                 DialogResult = DialogResult.Cancel,
                 Location = new Point(422, 355),
                 Size = new Size(82, 28),
@@ -268,7 +270,7 @@ namespace pylorak.TinyWall
         {
             using var ofd = new OpenFileDialog
             {
-                Filter = "Executables (*.exe)|*.exe|All files (*.*)|*.*",
+                Filter = Utils.T("Executables (*.exe)|*.exe|All files (*.*)|*.*", "Tệp thực thi (*.exe)|*.exe|Tất cả tệp (*.*)|*.*"),
                 CheckFileExists = true
             };
             if (ofd.ShowDialog(this) == DialogResult.OK)
@@ -282,7 +284,7 @@ namespace pylorak.TinyWall
         {
             if (Rule.Subject is InvalidSubject)
             {
-                MessageBox.Show(this, "Please select a target executable.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, Utils.T("Please select a target executable.", "Vui lòng chọn tệp thực thi đích."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -299,7 +301,7 @@ namespace pylorak.TinyWall
 
                 if (end <= start)
                 {
-                    MessageBox.Show(this, "End date/time must be after start date/time.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, Utils.T("End date/time must be after start date/time.", "Thời điểm kết thúc phải sau thời điểm bắt đầu."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
@@ -317,7 +319,7 @@ namespace pylorak.TinyWall
                 }
                 if (mask == 0)
                 {
-                    MessageBox.Show(this, "Please select at least one day of the week.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, Utils.T("Please select at least one day of the week.", "Vui lòng chọn ít nhất một ngày trong tuần."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
@@ -325,7 +327,7 @@ namespace pylorak.TinyWall
                 int endSec = (int)dtpRecEnd.Value.TimeOfDay.TotalSeconds;
                 if (startSec == endSec)
                 {
-                    MessageBox.Show(this, "Start time and end time cannot be identical.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, Utils.T("Start time and end time cannot be identical.", "Giờ bắt đầu và giờ kết thúc không thể giống nhau."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 

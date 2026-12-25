@@ -7,6 +7,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -38,8 +39,18 @@ namespace pylorak.TinyWall
 
         private readonly CmdLineArgs StartupOpts;
         private readonly ToolStripMenuItem mnuModeWindowsFirewall;
+        private readonly ToolStripMenuItem mnuModeLanOnly;
         private readonly ToolStripMenuItem mnuLanManager;
+        private readonly ToolStripMenuItem mnuProfiles;
+        private readonly ToolStripMenuItem mnuStatistics;
         private readonly ToolStripMenuItem mnuEditBlocklists;
+        private readonly ToolStripMenuItem mnuNotifyBlocked;
+        private readonly System.Windows.Forms.Timer BlockMonitorTimer;
+        private readonly HashSet<string> MutedBlockedApps = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> HandledHashAlerts = new(StringComparer.OrdinalIgnoreCase);
+        private DateTime LastBlockedNotifyWatermark = DateTime.Now;
+        private bool BlockPromptActive;
+        private bool FirstRunPortsDialogShown;
 
         private bool m_Locked;
         private bool Locked
@@ -84,31 +95,50 @@ namespace pylorak.TinyWall
 
             InitializeComponent();
 
-            var mnuHistory = new ToolStripMenuItem("Connection History...", Resources.Icons.connections);
+            var mnuHistory = new ToolStripMenuItem(Utils.T("Connection History...", "Lịch sử kết nối..."), Resources.Icons.connections);
             mnuHistory.Click += mnuHistory_Click;
             int connIdx = TrayMenu.Items.IndexOf(mnuConnections);
             TrayMenu.Items.Insert((connIdx >= 0) ? (connIdx + 1) : 5, mnuHistory);
 
-            mnuModeWindowsFirewall = new ToolStripMenuItem("Disable Tinywall (Restore Default Firewall)", Resources.Icons.shield_grey_small.ToBitmap());
+            mnuStatistics = new ToolStripMenuItem(Utils.T("Traffic && Block Statistics...", "Thống kê lưu lượng && chặn..."), Resources.Icons.info);
+            mnuStatistics.Click += (_, _) => ShowStatistics();
+            TrayMenu.Items.Insert((connIdx >= 0) ? (connIdx + 2) : 6, mnuStatistics);
+
+            mnuModeLanOnly = new ToolStripMenuItem(Utils.T("LAN Only (Block Internet In & Out)", "Chỉ mạng LAN (Chặn Internet Vào & Ra)"), Resources.Icons.network_drive_small);
+            mnuModeLanOnly.Click += mnuModeLanOnly_Click;
+            int blockAllModeIdx = mnuMode.DropDownItems.IndexOf(mnuModeBlockAll);
+            mnuMode.DropDownItems.Insert((blockAllModeIdx >= 0) ? (blockAllModeIdx + 1) : 2, mnuModeLanOnly);
+
+            mnuModeWindowsFirewall = new ToolStripMenuItem(Utils.T("Disable Tinywall (Restore Default Firewall)", "Tắt TinyWall (Khôi phục tường lửa mặc định)"), Resources.Icons.shield_grey_small.ToBitmap());
             mnuModeWindowsFirewall.Click += mnuModeWindowsFirewall_Click;
             int disabledModeIdx = mnuMode.DropDownItems.IndexOf(mnuModeDisabled);
             mnuMode.DropDownItems.Insert((disabledModeIdx >= 0) ? (disabledModeIdx + 1) : mnuMode.DropDownItems.Count, mnuModeWindowsFirewall);
 
-            mnuLanManager = new ToolStripMenuItem("LAN Manager...", Resources.Icons.network_drive_small);
+            mnuLanManager = new ToolStripMenuItem(Utils.T("LAN Manager...", "Quản lý mạng LAN..."), Resources.Icons.network_drive_small);
             mnuLanManager.Click += mnuLanManager_Click;
             int lanIdx = TrayMenu.Items.IndexOf(mnuAllowLocalSubnet);
             TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 1) : 8, mnuLanManager);
 
-            mnuEditBlocklists = new ToolStripMenuItem("Edit Blocklists...", Resources.Icons.manage);
+            mnuProfiles = new ToolStripMenuItem(Utils.T("Network Profiles...", "Hồ sơ mạng..."), Resources.Icons.connections);
+            mnuProfiles.Click += (_, _) => ShowProfilesManager();
+            TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 2) : 9, mnuProfiles);
+
+            mnuEditBlocklists = new ToolStripMenuItem(Utils.T("Edit Blocklists...", "Soạn thảo Blocklists..."), Resources.Icons.manage);
             mnuEditBlocklists.Click += mnuEditBlocklists_Click;
             int blIdx = TrayMenu.Items.IndexOf(mnuEnableHostsBlocklist);
-            TrayMenu.Items.Insert((blIdx >= 0) ? (blIdx + 1) : 10, mnuEditBlocklists);
+            TrayMenu.Items.Insert((blIdx >= 0) ? (blIdx + 1) : 11, mnuEditBlocklists);
+
+            mnuNotifyBlocked = new ToolStripMenuItem(Utils.T("Notify on Blocked Outbound App (Out)", "Thông báo khi app bị chặn chiều Ra (Outbound)"));
+            mnuNotifyBlocked.Click += mnuNotifyBlocked_Click;
+            TrayMenu.Items.Insert((blIdx >= 0) ? (blIdx + 2) : 12, mnuNotifyBlocked);
 
             Utils.SetRightToLeft(TrayMenu);
             MouseInterceptor.MouseLButtonDown += new MouseInterceptor.MouseHookLButtonDown(MouseInterceptor_MouseLButtonDown);
             TrafficTimer = new System.Threading.Timer(TrafficTimerTick, null, Timeout.Infinite, Timeout.Infinite);
             UpdateTimer = new System.Threading.Timer(UpdateTimerTick, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(240));
             ServiceTimer = new System.Windows.Forms.Timer(components);
+            BlockMonitorTimer = new System.Windows.Forms.Timer(components) { Interval = 3000 };
+            BlockMonitorTimer.Tick += BlockMonitorTimer_Tick;
 
             System.Windows.Forms.Application.Idle += Application_Idle;
             using var p = Process.GetCurrentProcess();
@@ -193,8 +223,8 @@ namespace pylorak.TinyWall
             try
             {
                 TrafficMonitor.Update();
-                UpdateTrafficRateText(TrafficMonitor.BytesReceivedPerSec, TrafficMonitor.BytesSentPerSec);
                 TrafficRateVisible = true;
+                UpdateTrafficRateText(TrafficMonitor.BytesReceivedPerSec, TrafficMonitor.BytesSentPerSec);
             }
             catch
             {
@@ -215,11 +245,11 @@ namespace pylorak.TinyWall
                 float MBytesRxPerSec = KBytesRxPerSec / 1024;
                 float MBytesTxPerSec = KBytesTxPerSec / 1024;
 
-                string rxDisplay = (MBytesRxPerSec > 1)
+                string rxDisplay = (MBytesRxPerSec >= 1)
                     ? string.Format(CultureInfo.CurrentCulture, "{0:f} MiB/s", MBytesRxPerSec)
                     : string.Format(CultureInfo.CurrentCulture, "{0:f} KiB/s", KBytesRxPerSec);
 
-                string txDisplay = (MBytesTxPerSec > 1)
+                string txDisplay = (MBytesTxPerSec >= 1)
                     ? string.Format(CultureInfo.CurrentCulture, "{0:f} MiB/s", MBytesTxPerSec)
                     : string.Format(CultureInfo.CurrentCulture, "{0:f} KiB/s", KBytesTxPerSec);
 
@@ -242,8 +272,11 @@ namespace pylorak.TinyWall
                 // Update more often while visible
                 if ((TrafficMonitor != null) && TrayMenuShowing_)
                 {
+                    bool stale = TrafficMonitor.SecondsSinceLastSample > 3.0;
+                    if (stale)
+                        TrafficMonitor.ResetBaseline();
                     TrafficTimerTick(null);
-                    TrafficTimer.Change(2000, 2000);
+                    TrafficTimer.Change(stale ? 350 : 1000, 1000);
                 }
                 else
                     TrafficTimer.Change(Timeout.Infinite, Timeout.Infinite);
@@ -317,6 +350,12 @@ namespace pylorak.TinyWall
                     FirewallModeName = Resources.Messages.FirewallModeBlockAll;
                     break;
 
+                case FirewallMode.LanOnly:
+                    Tray.Icon = Resources.Icons.shield_yellow_small;
+                    mnuMode.Image = mnuModeLanOnly.Image;
+                    FirewallModeName = Utils.T("LAN Only (Internet In & Out Blocked)", "Chỉ mạng LAN (Chặn Internet Vào & Ra)");
+                    break;
+
                 case FirewallMode.Disabled:
                     Tray.Icon = Resources.Icons.shield_grey_small;
                     mnuMode.Image = mnuModeDisabled.Image;
@@ -326,7 +365,7 @@ namespace pylorak.TinyWall
                 case FirewallMode.WindowsFirewall:
                     Tray.Icon = Resources.Icons.shield_grey_small;
                     mnuMode.Image = mnuModeWindowsFirewall.Image;
-                    FirewallModeName = "Disabled (Default Firewall)";
+                    FirewallModeName = Utils.T("Disabled (Default Firewall)", "Đã tắt (Dùng tường lửa mặc định)");
                     break;
 
                 case FirewallMode.Learning:
@@ -350,6 +389,8 @@ namespace pylorak.TinyWall
 
             mnuAllowLocalSubnet.Checked = ActiveConfig.Service.ActiveProfile.AllowLocalSubnet;
             mnuEnableHostsBlocklist.Checked = ActiveConfig.Service.Blocklists.EnableBlocklists;
+            mnuNotifyBlocked.Checked = ActiveConfig.Controller.NotifyOnBlockedApp;
+            UpdateBlockMonitorTimer();
         }
 
         private void SetMode(FirewallMode mode)
@@ -360,8 +401,9 @@ namespace pylorak.TinyWall
                 FirewallMode.Normal => Resources.Messages.TheFirewallIsNowOperatingAsRecommended,
                 FirewallMode.AllowOutgoing => Resources.Messages.TheFirewallIsNowAllowsOutgoingConnections,
                 FirewallMode.BlockAll => Resources.Messages.TheFirewallIsNowBlockingAllInAndOut,
+                FirewallMode.LanOnly => Utils.T("TinyWall is now blocking all Internet traffic In & Out (LAN Only mode).", "TinyWall hiện đang chặn toàn bộ lưu lượng Internet Vào & Ra (chế độ Chỉ mạng LAN)."),
                 FirewallMode.Disabled => Resources.Messages.TheFirewallIsNowDisabled,
-                FirewallMode.WindowsFirewall => "Tinywall is now disabled. Default Windows Firewall is restored.",
+                FirewallMode.WindowsFirewall => Utils.T("Tinywall is now disabled. Default Windows Firewall is restored.", "TinyWall đã tắt. Tường lửa mặc định của Windows đã được khôi phục."),
                 FirewallMode.Learning => Resources.Messages.TheFirewallIsNowLearning,
                 _ => string.Empty
             };
@@ -411,6 +453,15 @@ namespace pylorak.TinyWall
                 return;
 
             SetMode(FirewallMode.BlockAll);
+            UpdateDisplay();
+        }
+
+        private void mnuModeLanOnly_Click(object? sender, EventArgs e)
+        {
+            if (!EnsureUnlockedServer())
+                return;
+
+            SetMode(FirewallMode.LanOnly);
             UpdateDisplay();
         }
 
@@ -469,7 +520,58 @@ namespace pylorak.TinyWall
             if (updated)
                 UpdateDisplay();
 
+            CheckHashGuardAlerts();
+
             return updated;
+        }
+
+        private void CheckHashGuardAlerts()
+        {
+            if ((FirewallState.HashGuardAlerts == null) || (FirewallState.HashGuardAlerts.Count == 0))
+                return;
+
+            foreach (string alert in FirewallState.HashGuardAlerts.ToArray())
+            {
+                if (!HandledHashAlerts.Add(alert))
+                    continue;
+
+                string[] parts = alert.Split('|');
+                if (parts.Length < 3)
+                    continue;
+
+                string exePath = parts[0];
+                string expectedHash = parts[1];
+                string actualHash = parts[2];
+
+                string msg = Utils.T(
+                    $"Executable Hash Guard blocked a modified application (In & Out):\r\n\r\n" +
+                    $"File: {exePath}\r\n" +
+                    $"Expected SHA-256: {expectedHash}\r\n" +
+                    $"Current SHA-256: {actualHash}\r\n\r\n" +
+                    $"Did you intentionally update this application? Click YES to trust the new SHA-256 hash and unblock, or NO to keep it blocked (In & Out).",
+                    $"Hash Guard đã chặn cả chiều Vào & Ra của một ứng dụng bị thay đổi tệp thực thi:\r\n\r\n" +
+                    $"Tệp: {exePath}\r\n" +
+                    $"SHA-256 kỳ vọng: {expectedHash}\r\n" +
+                    $"SHA-256 hiện tại: {actualHash}\r\n\r\n" +
+                    $"Bạn có chủ động cập nhật ứng dụng này không? Nhấn YES để tin cậy mã SHA-256 mới và bỏ chặn, hoặc NO để tiếp tục chặn (Vào & Ra).");
+
+                if (MessageBox.Show(msg, Utils.T("TinyWall - Hash Guard Security Alert", "TinyWall - Cảnh báo bảo mật Hash Guard"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                {
+                    if (EnsureUnlockedServer())
+                    {
+                        var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                        foreach (var ex in confCopy.ActiveProfile.AppExceptions)
+                        {
+                            if (ex.Subject is ExecutableSubject exeSubj
+                                && string.Equals(exeSubj.ExecutablePath, exePath, StringComparison.OrdinalIgnoreCase))
+                            {
+                                exeSubj.ExpectedSha256 = actualHash;
+                            }
+                        }
+                        ApplyFirewallSettings(confCopy);
+                    }
+                }
+            }
         }
 
         private void TrayMenu_Opening(object sender, CancelEventArgs e)
@@ -817,6 +919,15 @@ namespace pylorak.TinyWall
                 single = (list.Count == 1);
             }
 
+            if (ActiveConfig.Service.EnableExeHashGuard)
+            {
+                foreach (var ex in list)
+                {
+                    if ((ex.Subject is ExecutableSubject exeSubj) && string.IsNullOrEmpty(exeSubj.ExpectedSha256))
+                        exeSubj.ExpectedSha256 = exeSubj.ComputeCurrentSha256();
+                }
+            }
+
             ServerConfiguration confCopy = Utils.DeepClone(ActiveConfig.Service);
             confCopy.ActiveProfile.AddExceptions(list);
 
@@ -958,6 +1069,113 @@ namespace pylorak.TinyWall
             }
         }
 
+        private void UpdateBlockMonitorTimer()
+        {
+            bool shouldRun = ActiveConfig.Controller.NotifyOnBlockedApp
+                && ((FirewallState.Mode == FirewallMode.Normal) || (FirewallState.Mode == FirewallMode.AllowOutgoing));
+            if (BlockMonitorTimer.Enabled != shouldRun)
+            {
+                if (shouldRun)
+                    LastBlockedNotifyWatermark = DateTime.Now;
+                BlockMonitorTimer.Enabled = shouldRun;
+            }
+        }
+
+        private void mnuNotifyBlocked_Click(object? sender, EventArgs e)
+        {
+            ActiveConfig.Controller.NotifyOnBlockedApp = !ActiveConfig.Controller.NotifyOnBlockedApp;
+            ActiveConfig.Controller.Save();
+            mnuNotifyBlocked.Checked = ActiveConfig.Controller.NotifyOnBlockedApp;
+            UpdateBlockMonitorTimer();
+        }
+
+        private void BlockMonitorTimer_Tick(object? sender, EventArgs e)
+        {
+            if (BlockPromptActive || !ActiveConfig.Controller.NotifyOnBlockedApp || ActiveForms.Count > 0)
+                return;
+
+            try
+            {
+                var logResp = GlobalInstances.Controller.BeginReadFwLog().Response;
+                var entries = pylorak.TinyWall.Controller.EndReadFwLog(logResp);
+
+                FirewallLogEntry? candidate = null;
+                DateTime newestTs = LastBlockedNotifyWatermark;
+                foreach (var entry in entries)
+                {
+                    if (entry.Timestamp > newestTs)
+                        newestTs = entry.Timestamp;
+
+                    if ((entry.Event != FirewallLogEvent.ClassifyDrop)
+                        || (entry.Direction != RuleDirection.Out)
+                        || (entry.Timestamp <= LastBlockedNotifyWatermark)
+                        || string.IsNullOrEmpty(entry.AppPath)
+                        || string.Equals(entry.AppPath, "System", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (MutedBlockedApps.Contains(entry.AppPath!))
+                        continue;
+
+                    bool hasExistingRule = ActiveConfig.Service.ActiveProfile.AppExceptions.Any(ex =>
+                        ex.Subject is ExecutableSubject es && string.Equals(es.ExecutablePath, entry.AppPath, StringComparison.OrdinalIgnoreCase));
+                    if (hasExistingRule)
+                        continue;
+
+                    candidate = entry;
+                }
+
+                LastBlockedNotifyWatermark = newestTs;
+                if (candidate == null)
+                    return;
+
+                BlockPromptActive = true;
+                try
+                {
+                    using var dlg = new BlockNotifyForm(candidate);
+                    dlg.ShowDialog();
+                    ApplyBlockPromptDecision(candidate, dlg.Decision);
+                }
+                finally
+                {
+                    BlockPromptActive = false;
+                }
+            }
+            catch { }
+        }
+
+        private void ApplyBlockPromptDecision(FirewallLogEntry entry, BlockPromptDecision decision)
+        {
+            if ((decision == BlockPromptDecision.Dismiss) || string.IsNullOrEmpty(entry.AppPath))
+                return;
+
+            if (decision == BlockPromptDecision.IgnoreApp)
+            {
+                MutedBlockedApps.Add(entry.AppPath!);
+                return;
+            }
+
+            if (!EnsureUnlockedServer())
+                return;
+
+            var subj = new ExecutableSubject(entry.AppPath!);
+            if (decision == BlockPromptDecision.AllowPermanent)
+            {
+                AddExceptions(GlobalInstances.AppDatabase.GetExceptionsForApp(subj, false, out _), false);
+            }
+            else if (decision == BlockPromptDecision.Allow5Minutes)
+            {
+                var ex = new FirewallExceptionV3(subj, new TcpUdpPolicy(true)) { Timer = AppExceptionTimer.For_5_Minutes };
+                AddExceptions(new List<FirewallExceptionV3> { ex }, false);
+            }
+            else if (decision == BlockPromptDecision.HardBlock)
+            {
+                var ex = new FirewallExceptionV3(subj, HardBlockPolicy.Instance);
+                AddExceptions(new List<FirewallExceptionV3> { ex }, false);
+            }
+        }
+
         private void ApplyControllerSettings()
         {
             var resources = new System.ComponentModel.ComponentResourceManager(typeof(TinyWallController));
@@ -1029,6 +1247,41 @@ namespace pylorak.TinyWall
         private void mnuEditBlocklists_Click(object? sender, EventArgs e)
         {
             ShowBlocklistEditor();
+        }
+
+        internal void ShowStatistics()
+        {
+            if (FlashIfOpen(typeof(StatisticsForm)))
+                return;
+
+            using var sf = new StatisticsForm();
+            try
+            {
+                ActiveForms.Add(sf);
+                sf.ShowDialog();
+            }
+            finally
+            {
+                ActiveForms.Remove(sf);
+            }
+        }
+
+        internal void ShowProfilesManager()
+        {
+            if (FlashIfOpen(typeof(ProfilesForm)))
+                return;
+
+            using var pf = new ProfilesForm(this);
+            try
+            {
+                ActiveForms.Add(pf);
+                pf.ShowDialog();
+            }
+            finally
+            {
+                ActiveForms.Remove(pf);
+                UpdateDisplay();
+            }
         }
 
         internal void ShowBlocklistEditor()
@@ -1200,6 +1453,8 @@ namespace pylorak.TinyWall
                 {
                     AutoWhitelist();
                 }
+
+                MaybeShowFirstRunPortsDialog();
             }
             else
             {
@@ -1210,6 +1465,29 @@ namespace pylorak.TinyWall
             }
         }
 
+        private void MaybeShowFirstRunPortsDialog()
+        {
+            if (FirstRunPortsDialogShown || ActiveConfig.Service.FirstRunPortsPrompted)
+                return;
+
+            FirstRunPortsDialogShown = true;
+            try
+            {
+                using var dlg = new FirstRunPortsForm(this, true);
+                ActiveForms.Add(dlg);
+                try
+                {
+                    dlg.ShowDialog();
+                }
+                finally
+                {
+                    ActiveForms.Remove(dlg);
+                    UpdateDisplay();
+                }
+            }
+            catch { }
+        }
+
         private void ServiceTimer_Tick(object sender, EventArgs e)
         {
             LoadSettingsFromServer(out bool comError, true);
@@ -1218,6 +1496,8 @@ namespace pylorak.TinyWall
             {
                 ServiceTimer.Enabled = false;
                 Tray.Visible = true;
+                if (!comError)
+                    MaybeShowFirstRunPortsDialog();
             }
         }
     }

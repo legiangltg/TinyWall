@@ -56,7 +56,7 @@ namespace pylorak.TinyWall
             Controller = controller;
             ExternalSettings = externalSettings;
 
-            this.Text = "Blocklists Editor - TinyWall";
+            this.Text = Utils.T("Blocklists Editor - TinyWall", "Soạn thảo Blocklists - TinyWall");
             this.Icon = Resources.Icons.firewall;
             this.StartPosition = FormStartPosition.CenterParent;
             this.ClientSize = new Size(900, 620);
@@ -65,7 +65,7 @@ namespace pylorak.TinyWall
 
             chkEnableBlocklists = new CheckBox
             {
-                Text = "Enable \"Block from Blocklists\"",
+                Text = Utils.T("Enable \"Block from Blocklists\" (In & Out)", "Bật \"Chặn thêm từ Blocklists\" (Vào & Ra)"),
                 Location = new Point(14, 12),
                 AutoSize = true
             };
@@ -87,26 +87,26 @@ namespace pylorak.TinyWall
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
             };
 
-            var tabHosts = new TabPage("Domain / Hosts Blocklist (hosts.custom)");
-            var tabPortsIps = new TabPage("Ports & IP Blocklists");
+            var tabHosts = new TabPage(Utils.T("Domain / Hosts Blocklist (hosts.custom)", "Danh sách Tên miền / Hosts (hosts.custom)"));
+            var tabPortsIps = new TabPage(Utils.T("Ports & IP Blocklists", "Danh sách chặn Cổng & IP"));
             tabs.TabPages.Add(tabHosts);
             tabs.TabPages.Add(tabPortsIps);
 
             // --- Tab 1: Hosts ---
             chkEnableHosts = new CheckBox
             {
-                Text = "Enable Domain / Hosts blocklist",
+                Text = Utils.T("Enable Domain / Hosts blocklist (blocks Outbound DNS)", "Bật danh sách chặn Tên miền / Hosts (chặn phân giải tên miền chiều Ra)"),
                 Location = new Point(10, 10),
                 AutoSize = true
             };
             chkKeepHostsOnUpdate = new CheckBox
             {
-                Text = "Keep my custom edits when TinyWall updates",
+                Text = Utils.T("Keep my custom edits when TinyWall updates", "Giữ các chỉnh sửa của tôi khi TinyWall cập nhật"),
                 Location = new Point(250, 10),
                 AutoSize = true
             };
 
-            var lblAddDomain = new Label { Text = "Add domain:", Location = new Point(10, 41), AutoSize = true };
+            var lblAddDomain = new Label { Text = Utils.T("Add domain:", "Thêm miền:"), Location = new Point(10, 41), AutoSize = true };
             txtAddDomain = new TextBox
             {
                 Location = new Point(92, 38),
@@ -123,13 +123,13 @@ namespace pylorak.TinyWall
             };
             btnAddDomain = new Button
             {
-                Text = "Add Domain",
+                Text = Utils.T("Add Domain", "Thêm tên miền"),
                 Location = new Point(348, 37),
                 Size = new Size(92, 24)
             };
             btnAddDomain.Click += BtnAddDomain_Click;
 
-            var lblSearch = new Label { Text = "Search:", Location = new Point(454, 41), AutoSize = true };
+            var lblSearch = new Label { Text = Utils.T("Search:", "Tìm:"), Location = new Point(454, 41), AutoSize = true };
             txtSearch = new TextBox
             {
                 Location = new Point(504, 38),
@@ -147,7 +147,7 @@ namespace pylorak.TinyWall
             };
             btnFindNext = new Button
             {
-                Text = "Find Next",
+                Text = Utils.T("Find Next", "Tìm tiếp"),
                 Location = new Point(678, 37),
                 Size = new Size(84, 24),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
@@ -156,7 +156,7 @@ namespace pylorak.TinyWall
 
             btnRemoveMatching = new Button
             {
-                Text = "Remove Match",
+                Text = Utils.T("Remove Match", "Xóa dòng khớp"),
                 Location = new Point(766, 37),
                 Size = new Size(92, 24),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
@@ -173,7 +173,7 @@ namespace pylorak.TinyWall
 
             btnImportHosts = new Button
             {
-                Text = "Import File...",
+                Text = Utils.T("Import File...", "Nhập tệp..."),
                 Location = new Point(766, 65),
                 Size = new Size(92, 24),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
@@ -216,14 +216,14 @@ namespace pylorak.TinyWall
             // --- Tab 2: Ports & IPs ---
             chkEnablePortBlocklist = new CheckBox
             {
-                Text = "Block built-in Malware Ports database",
+                Text = Utils.T("Block built-in Malware Ports database (In & Out)", "Chặn danh sách cổng mã độc tích hợp sẵn (Vào & Ra)"),
                 Location = new Point(12, 12),
                 AutoSize = true
             };
 
             var lblCustomPorts = new Label
             {
-                Text = "Custom Blocked Ports (TCP & UDP, In & Out, e.g. 4444,5555,6660-6669):",
+                Text = Utils.T("Custom Blocked Ports (TCP & UDP, In & Out, e.g. 4444,5555,6660-6669):", "Cổng chặn tùy chỉnh (TCP & UDP, In & Out, vd: 4444,5555,6660-6669):"),
                 Location = new Point(12, 42),
                 AutoSize = true
             };
@@ -236,7 +236,7 @@ namespace pylorak.TinyWall
 
             var lblCustomIps = new Label
             {
-                Text = "Custom Blocked IPs / CIDR Subnets (In & Out, one per line or comma-separated, e.g. 203.0.113.5 or 198.51.100.0/24):",
+                Text = Utils.T("Custom Blocked IPs / CIDR Subnets (In & Out, one per line or comma-separated, e.g. 203.0.113.5 or 198.51.100.0/24):", "IP / Dải CIDR chặn tùy chỉnh (In & Out, mỗi dòng một mục hoặc cách bằng dấu phẩy):"),
                 Location = new Point(12, 98),
                 AutoSize = true
             };
@@ -254,7 +254,7 @@ namespace pylorak.TinyWall
 
             var lblBuiltInPorts = new Label
             {
-                Text = "Built-in Malware Ports reference (read-only):",
+                Text = Utils.T("Built-in Malware Ports reference (read-only):", "Tham chiếu cổng mã độc tích hợp sẵn (chỉ đọc):"),
                 Location = new Point(12, 310),
                 AutoSize = true
             };
@@ -280,7 +280,7 @@ namespace pylorak.TinyWall
             // --- Bottom buttons ---
             btnReload = new Button
             {
-                Text = "Reload",
+                Text = Utils.T("Reload", "Tải lại"),
                 Location = new Point(12, 578),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left
@@ -289,7 +289,7 @@ namespace pylorak.TinyWall
 
             btnSave = new Button
             {
-                Text = "Save && Apply",
+                Text = Utils.T("Save && Apply", "Lưu && Áp dụng"),
                 Location = new Point(668, 578),
                 Size = new Size(120, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
@@ -300,7 +300,7 @@ namespace pylorak.TinyWall
 
             btnClose = new Button
             {
-                Text = "Close",
+                Text = Utils.T("Close", "Đóng"),
                 Location = new Point(796, 578),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
@@ -342,7 +342,7 @@ namespace pylorak.TinyWall
                 }
             }
             catch { }
-            return "(Built-in Malware Ports database not loaded)";
+            return Utils.T("(Built-in Malware Ports database not loaded)", "(Chưa tải cơ sở dữ liệu cổng mã độc tích hợp)");
         }
 
         private BlockListSettings GetSourceBlocklistSettings()
@@ -374,15 +374,15 @@ namespace pylorak.TinyWall
                 txtHosts.Text = uiText;
                 txtHosts.ReadOnly = false;
                 lblStatus.Text = hostsActive
-                    ? $"Hosts active | File: {Path.GetFileName(HostsFileManager.CustomHostsPath)}"
-                    : $"Hosts inactive | File: {Path.GetFileName(HostsFileManager.CustomHostsPath)}";
+                    ? Utils.T($"Hosts active | File: {Path.GetFileName(HostsFileManager.CustomHostsPath)}", $"Hosts đang bật | Tệp: {Path.GetFileName(HostsFileManager.CustomHostsPath)}")
+                    : Utils.T($"Hosts inactive | File: {Path.GetFileName(HostsFileManager.CustomHostsPath)}", $"Hosts đang tắt | Tệp: {Path.GetFileName(HostsFileManager.CustomHostsPath)}");
             }
             else
             {
                 originalHostsText = string.Empty;
                 txtHosts.Text = string.Empty;
                 txtHosts.ReadOnly = true;
-                lblStatus.Text = "Could not load hosts.custom from TinyWall service.";
+                lblStatus.Text = Utils.T("Could not load hosts.custom from TinyWall service.", "Không thể tải hosts.custom từ dịch vụ TinyWall.");
             }
 
             UpdateHostsStatsLabel();
@@ -461,7 +461,9 @@ namespace pylorak.TinyWall
                     entryCount++;
                 }
             }
-            lblHostsStats.Text = $"{entryCount:N0} active host lines   |   Storage: {HostsFileManager.CustomHostsPath}";
+            lblHostsStats.Text = Utils.T(
+                $"{entryCount:N0} active host lines   |   Storage: {HostsFileManager.CustomHostsPath}",
+                $"{entryCount:N0} dòng host đang bật   |   Lưu tại: {HostsFileManager.CustomHostsPath}");
         }
 
         private void BtnAddDomain_Click(object? sender, EventArgs e)
@@ -501,7 +503,7 @@ namespace pylorak.TinyWall
                     var parts = t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
                     if ((parts.Length >= 2) && parts[1].Equals(domainCheck, StringComparison.OrdinalIgnoreCase))
                     {
-                        MessageBox.Show(this, $"'{domainCheck}' is already present in the hosts blocklist.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        MessageBox.Show(this, Utils.T($"'{domainCheck}' is already present in the hosts blocklist.", $"'{domainCheck}' đã có trong danh sách chặn hosts."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
                         return;
                     }
                 }
@@ -560,12 +562,14 @@ namespace pylorak.TinyWall
                 txtHosts.ScrollToCaret();
 
                 int totalMatches = CountMatches(text, query);
-                lblHostsStats.Text = $"Found '{query}' on line {line + 1:N0} ({totalMatches:N0} match(es))   |   Storage: {HostsFileManager.CustomHostsPath}";
+                lblHostsStats.Text = Utils.T(
+                    $"Found '{query}' on line {line + 1:N0} ({totalMatches:N0} match(es))   |   Storage: {HostsFileManager.CustomHostsPath}",
+                    $"Tìm thấy '{query}' ở dòng {line + 1:N0} ({totalMatches:N0} kết quả)   |   Lưu tại: {HostsFileManager.CustomHostsPath}");
             }
             else
             {
                 UpdateHostsStatsLabel();
-                MessageBox.Show(this, $"'{query}' was not found.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, Utils.T($"'{query}' was not found.", $"Không tìm thấy '{query}'."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
 
@@ -586,7 +590,7 @@ namespace pylorak.TinyWall
             string query = txtSearch.Text.Trim();
             if (query.Length == 0)
             {
-                MessageBox.Show(this, "Enter text in the Search box to remove matching lines.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, Utils.T("Enter text in the Search box to remove matching lines.", "Nhập từ khóa vào ô Tìm để xóa các dòng khớp."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -606,11 +610,11 @@ namespace pylorak.TinyWall
 
             if (removed == 0)
             {
-                MessageBox.Show(this, $"No lines matched '{query}'.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, Utils.T($"No lines matched '{query}'.", $"Không có dòng nào khớp '{query}'."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            if (MessageBox.Show(this, $"Remove {removed} line(s) containing '{query}'?", Resources.Messages.TinyWall, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (MessageBox.Show(this, Utils.T($"Remove {removed} line(s) containing '{query}'?", $"Xóa {removed} dòng chứa '{query}'?"), Resources.Messages.TinyWall, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
             txtHosts.Text = string.Join("\r\n", kept);
@@ -620,7 +624,7 @@ namespace pylorak.TinyWall
         {
             using var ofd = new OpenFileDialog
             {
-                Filter = "Hosts / Text files (*.*)|*.*|Text files (*.txt)|*.txt",
+                Filter = Utils.T("Hosts / Text files (*.*)|*.*|Text files (*.txt)|*.txt", "Tệp Hosts / Văn bản (*.*)|*.*|Tệp văn bản (*.txt)|*.txt"),
                 CheckFileExists = true
             };
             if (ofd.ShowDialog(this) != DialogResult.OK)
@@ -649,17 +653,17 @@ namespace pylorak.TinyWall
 
                 if (linesToAdd.Count == 0)
                 {
-                    MessageBox.Show(this, "No entries found in the selected file.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this, Utils.T("No entries found in the selected file.", "Không tìm thấy mục nào trong tệp đã chọn."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
 
                 string joined = string.Join("\r\n", linesToAdd);
                 txtHosts.Text = $"# --- Imported ({Path.GetFileName(ofd.FileName)}) ---\r\n{joined}\r\n\r\n{txtHosts.Text}";
-                MessageBox.Show(this, $"Imported {linesToAdd.Count:N0} entries.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, Utils.T($"Imported {linesToAdd.Count:N0} entries.", $"Đã nhập {linesToAdd.Count:N0} mục."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"Failed to import file: {ex.Message}", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, Utils.T($"Failed to import file: {ex.Message}", $"Nhập tệp thất bại: {ex.Message}"), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -673,7 +677,9 @@ namespace pylorak.TinyWall
                 tabs.SelectedIndex = 1;
                 MessageBox.Show(
                     this,
-                    "Invalid Custom Blocked Ports format. Use comma-separated ports or ranges (e.g. 4444,5555,6660-6669).",
+                    Utils.T(
+                        "Invalid Custom Blocked Ports format. Use comma-separated ports or ranges (e.g. 4444,5555,6660-6669).",
+                        "Định dạng cổng chặn tùy chỉnh không hợp lệ. Dùng cổng hoặc dải cổng cách bằng dấu phẩy (vd: 4444,5555,6660-6669)."),
                     Resources.Messages.TinyWall,
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
@@ -686,7 +692,9 @@ namespace pylorak.TinyWall
                 tabs.SelectedIndex = 1;
                 MessageBox.Show(
                     this,
-                    "Invalid Custom Blocked IPs format. Enter valid IP addresses or CIDR subnets (e.g. 203.0.113.5 or 198.51.100.0/24).",
+                    Utils.T(
+                        "Invalid Custom Blocked IPs format. Enter valid IP addresses or CIDR subnets (e.g. 203.0.113.5 or 198.51.100.0/24).",
+                        "Định dạng IP chặn tùy chỉnh không hợp lệ. Nhập địa chỉ IP hoặc dải CIDR hợp lệ (vd: 203.0.113.5 hoặc 198.51.100.0/24)."),
                     Resources.Messages.TinyWall,
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
@@ -712,7 +720,7 @@ namespace pylorak.TinyWall
                     MessageType resp = GlobalInstances.Controller.SetCustomHosts(saveContent);
                     if (resp != MessageType.SET_CUSTOM_HOSTS)
                     {
-                        MessageBox.Show(this, "Could not save hosts blocklist.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        MessageBox.Show(this, Utils.T("Could not save hosts blocklist.", "Không thể lưu danh sách chặn hosts."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         return;
                     }
                     originalHostsText = txtHosts.Text;
@@ -741,14 +749,14 @@ namespace pylorak.TinyWall
                 MessageType hostsResp = GlobalInstances.Controller.SetCustomHosts(saveContent);
                 if (hostsResp != MessageType.SET_CUSTOM_HOSTS)
                 {
-                    MessageBox.Show(this, "Settings updated, but could not save hosts blocklist.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, Utils.T("Settings updated, but could not save hosts blocklist.", "Đã cập nhật cài đặt, nhưng không thể lưu danh sách chặn hosts."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 originalHostsText = txtHosts.Text;
             }
 
             LoadData();
-            MessageBox.Show(this, "Blocklists saved and applied.", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, Utils.T("Blocklists saved and applied.", "Đã lưu và áp dụng Blocklists."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 }

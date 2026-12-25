@@ -45,7 +45,15 @@ namespace pylorak.TinyWall
         [DataMember(EmitDefaultValue = false)]
         public bool ConnFormProcessTree = false;
         [DataMember(EmitDefaultValue = false)]
+        public bool ConnFormAutoRefresh = false;
+        [DataMember(EmitDefaultValue = false)]
+        public int ConnFormRefreshSeconds = 3;
+        [DataMember(EmitDefaultValue = false)]
+        public bool ConnFormResolveHostnames = true;
+        [DataMember(EmitDefaultValue = false)]
         public Dictionary<string, string> ConnFormNotes = new();
+        [DataMember(EmitDefaultValue = false)]
+        public bool NotifyOnBlockedApp = false;
 
         // History window
         [DataMember(EmitDefaultValue = false)]

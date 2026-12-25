@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
@@ -63,6 +63,7 @@ namespace pylorak.TinyWall
         public UpdateDescriptor? Update = null;
         public FirewallMode Mode = FirewallMode.Unknown;
         public List<MessageType> ClientNotifs = new();
+        public List<string> HashGuardAlerts = new();
 
         public JsonTypeInfo<ServerState> GetJsonTypeInfo()
         {

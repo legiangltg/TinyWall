@@ -75,6 +75,11 @@ namespace pylorak.TinyWall
                 if (token.Length == 0)
                     return false;
 
+                if (token.Equals("*", StringComparison.Ordinal))
+                {
+                    parts.Add("*");
+                    continue;
+                }
                 if (token.Equals(RuleDef.LOCALSUBNET_ID, StringComparison.OrdinalIgnoreCase))
                 {
                     parts.Add(RuleDef.LOCALSUBNET_ID);

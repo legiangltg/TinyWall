@@ -107,7 +107,7 @@ namespace pylorak.TinyWall
         private readonly FilterConditionList GatewayFilterConditions = new();
         private readonly FilterConditionList DnsFilterConditions = new();
 
-        private bool FirewallModeBlockAllOrDisabled => (VisibleState.Mode == FirewallMode.BlockAll) || (VisibleState.Mode == FirewallMode.Disabled) || (VisibleState.Mode == FirewallMode.WindowsFirewall);
+        private bool FirewallModeBlockAllOrDisabled => (VisibleState.Mode == FirewallMode.BlockAll) || (VisibleState.Mode == FirewallMode.Disabled) || (VisibleState.Mode == FirewallMode.WindowsFirewall) || (VisibleState.Mode == FirewallMode.LanOnly);
 
         private void CreateDefaultRules(List<RuleDef> rules)
         {
@@ -134,6 +134,19 @@ namespace pylorak.TinyWall
                         // Block all
                         var def = new RuleDef(ModeId, FilterGroup.DefaultAction, "Block everything", GlobalSubject.Instance, RuleAction.Block, RuleDirection.InOut, Protocol.Any, (ulong)FilterWeights.DefaultBlock);
                         rules.Add(def);
+                        break;
+                    }
+                case FirewallMode.LanOnly:
+                    {
+                        // Block all Internet by default, allow local subnet In & Out
+                        var def = new RuleDef(ModeId, FilterGroup.DefaultAction, "Block everything", GlobalSubject.Instance, RuleAction.Block, RuleDirection.InOut, Protocol.Any, (ulong)FilterWeights.DefaultBlock);
+                        rules.Add(def);
+
+                        var lanDef = new RuleDef(ModeId, FilterGroup.DefaultAction, "Allow local subnet", GlobalSubject.Instance, RuleAction.Allow, RuleDirection.InOut, Protocol.Any, (ulong)FilterWeights.DefaultPermit)
+                        {
+                            RemoteAddresses = RuleDef.LOCALSUBNET_ID
+                        };
+                        rules.Add(lanDef);
                         break;
                     }
                 case FirewallMode.Learning:
@@ -258,7 +271,10 @@ namespace pylorak.TinyWall
                         (ulong)FilterWeights.ScheduledPermit,
                         (ulong)FilterWeights.ScheduledBlock);
                 }
+            }
 
+            if (!FirewallModeBlockAllOrDisabled || (VisibleState.Mode == FirewallMode.LanOnly))
+            {
                 // Apply custom LAN IP In/Out rules
                 foreach (var lanRule in ActiveConfig.Service.ActiveProfile.LanRules)
                 {
@@ -288,7 +304,7 @@ namespace pylorak.TinyWall
                 lanRule.Protocol,
                 weight)
             {
-                RemoteAddresses = lanRule.Address
+                RemoteAddresses = string.Equals(lanRule.Address, "*", StringComparison.Ordinal) ? null : lanRule.Address
             };
 
             if (LanIpRule.SupportsPorts(lanRule.Protocol) && !string.IsNullOrWhiteSpace(ports))
@@ -1204,12 +1220,15 @@ namespace pylorak.TinyWall
         {
             try
             {
-                return ServerConfiguration.Load(ConfigSavePath);
+                var loaded = ServerConfiguration.Load(ConfigSavePath);
+                if (!loaded.FirstRunPortsPrompted)
+                    EnsureFirstRunRemotePortsRule(loaded);
+                return loaded;
             }
             catch { }
 
             // Load from file failed, prepare default config instead
-            var ret = new ServerConfiguration { ActiveProfileName = Resources.Messages.Default };
+            var ret = new ServerConfiguration { ActiveProfileName = Resources.Messages.Default, FirstRunPortsPrompted = false };
 
             // Allow recommended exceptions
             DatabaseClasses.AppDatabase db = GlobalInstances.AppDatabase;
@@ -1221,7 +1240,73 @@ namespace pylorak.TinyWall
                 }
             }
 
+            // On first run, pre-configure Inbound LAN-only Remote Ports (default: 3389,15973)
+            EnsureFirstRunRemotePortsRule(ret);
+
+            try
+            {
+                ret.Save(ConfigSavePath);
+            }
+            catch { }
+
             return ret;
+        }
+
+        private static void EnsureFirstRunRemotePortsRule(ServerConfiguration cfg)
+        {
+            if (cfg.ActiveProfile.LanRules.Exists(r =>
+                string.Equals(r.Note, FirstRunPortsForm.RULE_NOTE_TAG, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            string defaultRemotePorts = ReadDefaultFirstRunPorts();
+            if (!string.IsNullOrEmpty(defaultRemotePorts))
+            {
+                cfg.ActiveProfile.LanRules.Add(new LanIpRule(RuleDef.LOCALSUBNET_ID)
+                {
+                    Enabled = true,
+                    InboundAction = LanRuleAction.Allow,
+                    OutboundAction = LanRuleAction.Default,
+                    Protocol = Protocol.TcpUdp,
+                    InboundPorts = defaultRemotePorts,
+                    Note = FirstRunPortsForm.RULE_NOTE_TAG
+                });
+            }
+        }
+
+        private static string ReadDefaultFirstRunPorts()
+        {
+            try
+            {
+                string[] candidates =
+                {
+                    Path.Combine(AppPaths.ExecutableFolder, "first-run-ports.txt"),
+                    Path.Combine(AppPaths.AppDataPath, "first-run-ports.txt")
+                };
+                foreach (string file in candidates)
+                {
+                    if (!File.Exists(file))
+                        continue;
+
+                    var portTokens = new List<string>();
+                    foreach (string line in File.ReadAllLines(file))
+                    {
+                        string t = line.Trim();
+                        int hash = t.IndexOf('#');
+                        if (hash >= 0)
+                            t = t.Substring(0, hash).Trim();
+                        if (t.Length > 0)
+                            portTokens.Add(t);
+                    }
+                    string joined = string.Join(",", portTokens);
+                    if (LanIpRule.TryNormalizePorts(joined, out string norm) && !string.IsNullOrEmpty(norm))
+                        return norm;
+                }
+            }
+            catch { }
+
+            return ServerConfiguration.DEFAULT_FIRST_RUN_REMOTE_PORTS;
         }
 
         // This method completely reinitializes the firewall.
@@ -1230,12 +1315,15 @@ namespace pylorak.TinyWall
             using var timer = new HierarchicalStopwatch("InitFirewall()");
             LoadDatabase();
             ActiveConfig.Service = LoadServerConfig();
-            VisibleState.Mode = ActiveConfig.Service.StartupMode;
+            VisibleState.Mode = !ActiveConfig.Service.FirstRunPortsPrompted
+                ? FirewallMode.WindowsFirewall
+                : ActiveConfig.Service.StartupMode;
             GlobalInstances.ServerChangeset = Guid.NewGuid();
 
             if (CommitLearnedRules() || PruneExpiredRules())
                 ActiveConfig.Service.Save(ConfigSavePath);
 
+            TryAutoSwitchNetworkProfile(false);
             ReapplySettings();
             InstallFirewallRules();
         }
@@ -1567,8 +1655,14 @@ namespace pylorak.TinyWall
                         {
                             try
                             {
+                                bool wasFirstRunPending = !ActiveConfig.Service.FirstRunPortsPrompted;
                                 GlobalInstances.ServerChangeset = Guid.NewGuid();
                                 ActiveConfig.Service = args.Config;
+                                if (wasFirstRunPending && ActiveConfig.Service.FirstRunPortsPrompted
+                                    && (VisibleState.Mode == FirewallMode.WindowsFirewall))
+                                {
+                                    VisibleState.Mode = ActiveConfig.Service.StartupMode;
+                                }
                                 ActiveConfig.Service.Save(ConfigSavePath);
                                 ReapplySettings();
                                 InstallFirewallRules();
@@ -1736,6 +1830,22 @@ namespace pylorak.TinyWall
                             rule_reload_needed = true;
                         }
 
+                        if (!rule_reload_needed && ActiveConfig.Service.EnableExeHashGuard && !FirewallModeBlockAllOrDisabled)
+                        {
+                            foreach (var ex in ActiveConfig.Service.ActiveProfile.AppExceptions)
+                            {
+                                if (ex.Subject is ExecutableSubject exeSubj && !string.IsNullOrEmpty(exeSubj.ExpectedSha256))
+                                {
+                                    string? actual = exeSubj.ComputeCurrentSha256();
+                                    if (!string.IsNullOrEmpty(actual) && !string.Equals(actual, exeSubj.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        rule_reload_needed = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
                         if (save_needed)
                         {
                             ActiveConfig.Service.Save(ConfigSavePath);
@@ -1844,7 +1954,55 @@ namespace pylorak.TinyWall
                     DnsFilterConditions.Add(new IpFilterCondition(addr.Address, (byte)addr.PrefixLen, RemoteOrLocal.Remote));
             }
 
+            ipConfigurationChanged |= TryAutoSwitchNetworkProfile(false);
             return ipConfigurationChanged;
+        }
+
+        private bool TryAutoSwitchNetworkProfile(bool reloadRules)
+        {
+            var svc = ActiveConfig.Service;
+            if ((svc is null) || !svc.AutoSwitchProfiles || (svc.NetworkProfileRules is null) || (svc.NetworkProfileRules.Count == 0))
+                return false;
+
+            try
+            {
+                string ssid = WifiHelper.GetConnectedSsid();
+                foreach (var rule in svc.NetworkProfileRules)
+                {
+                    if (!rule.Matches(ssid, LocalSubnetAddreses, GatewayAddresses))
+                        continue;
+
+                    bool profileExists = false;
+                    foreach (var prof in svc.Profiles)
+                    {
+                        if (string.Equals(prof.ProfileName, rule.ProfileName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            profileExists = true;
+                            break;
+                        }
+                    }
+
+                    if (!profileExists)
+                        continue;
+
+                    if (!string.Equals(svc.ActiveProfileName, rule.ProfileName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        svc.ActiveProfileName = rule.ProfileName;
+                        svc.Save(ConfigSavePath);
+                        GlobalInstances.ServerChangeset = Guid.NewGuid();
+                        if (reloadRules)
+                        {
+                            ReapplySettings();
+                            InstallFirewallRules();
+                        }
+                        return true;
+                    }
+                    break;
+                }
+            }
+            catch { }
+
+            return false;
         }
 
         internal static void DeleteWfpObjects(Engine wfp, bool removeLayersAndProvider)
@@ -2137,6 +2295,9 @@ namespace pylorak.TinyWall
 
         private void TranslateExceptionsToRules(IEnumerable<FirewallExceptionV3> inExceptions, List<RuleDef> outRules, bool areTemporaryException)
         {
+            if (!areTemporaryException)
+                VisibleState.HashGuardAlerts.Clear();
+
             // Preprocessing
             if (!areTemporaryException)
             {
@@ -2179,8 +2340,27 @@ namespace pylorak.TinyWall
 
             // Convert exceptions to rules,
             // pulled out from loop above to decrease time spent in lock
+            bool checkHashGuard = ActiveConfig.Service.EnableExeHashGuard;
             foreach (var ex in inExceptions)
             {
+                if (checkHashGuard && (ex.Subject is ExecutableSubject exeSubj) && !string.IsNullOrEmpty(exeSubj.ExpectedSha256))
+                {
+                    string? actualSha256 = exeSubj.ComputeCurrentSha256();
+                    if (!string.IsNullOrEmpty(actualSha256) && !string.Equals(actualSha256, exeSubj.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!areTemporaryException)
+                        {
+                            string alertEntry = $"{exeSubj.ExecutablePath}|{exeSubj.ExpectedSha256}|{actualSha256}";
+                            if (!VisibleState.HashGuardAlerts.Contains(alertEntry))
+                                VisibleState.HashGuardAlerts.Add(alertEntry);
+                        }
+
+                        var tamperedEx = new FirewallExceptionV3(ex.Subject, HardBlockPolicy.Instance);
+                        GetRulesForException(FilterGroup.User, tamperedEx, outRules, (ulong)FilterWeights.UserPermit, (ulong)FilterWeights.UserBlock);
+                        continue;
+                    }
+                }
+
                 GetRulesForException(FilterGroup.User, ex, outRules, (ulong)FilterWeights.UserPermit, (ulong)FilterWeights.UserBlock);
             }
         }
