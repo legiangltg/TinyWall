@@ -22,6 +22,7 @@ namespace pylorak.TinyWall
                 MessageType.GET_PROCESS_DETAILS => (TwMessage?)JsonSerializer.Deserialize<TwMessageGetProcessDetails>(ref reader, SourceGenerationContext.Default.TwMessageGetProcessDetails),
                 MessageType.READ_FW_LOG => (TwMessage?)JsonSerializer.Deserialize<TwMessageReadFwLog>(ref reader, SourceGenerationContext.Default.TwMessageReadFwLog),
                 MessageType.READ_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageReadConnectionHistory>(ref reader, SourceGenerationContext.Default.TwMessageReadConnectionHistory),
+                MessageType.READ_CONNECTION_HISTORY_DAYS => (TwMessage?)JsonSerializer.Deserialize<TwMessageReadConnectionHistoryDays>(ref reader, SourceGenerationContext.Default.TwMessageReadConnectionHistoryDays),
                 MessageType.ADD_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageAddConnectionHistory>(ref reader, SourceGenerationContext.Default.TwMessageAddConnectionHistory),
                 MessageType.DELETE_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageDeleteConnectionHistory>(ref reader, SourceGenerationContext.Default.TwMessageDeleteConnectionHistory),
                 MessageType.CLEAR_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageSimple>(ref reader, SourceGenerationContext.Default.TwMessageSimple),
@@ -64,6 +65,8 @@ namespace pylorak.TinyWall
                     JsonSerializer.Serialize<TwMessageReadFwLog>(writer, typedVal, SourceGenerationContext.Default.TwMessageReadFwLog); break;
                 case TwMessageReadConnectionHistory typedVal:
                     JsonSerializer.Serialize<TwMessageReadConnectionHistory>(writer, typedVal, SourceGenerationContext.Default.TwMessageReadConnectionHistory); break;
+                case TwMessageReadConnectionHistoryDays typedVal:
+                    JsonSerializer.Serialize<TwMessageReadConnectionHistoryDays>(writer, typedVal, SourceGenerationContext.Default.TwMessageReadConnectionHistoryDays); break;
                 case TwMessageAddConnectionHistory typedVal:
                     JsonSerializer.Serialize<TwMessageAddConnectionHistory>(writer, typedVal, SourceGenerationContext.Default.TwMessageAddConnectionHistory); break;
                 case TwMessageDeleteConnectionHistory typedVal:
@@ -294,21 +297,30 @@ namespace pylorak.TinyWall
         public int Offset { get; }
         public int Count { get; }
         public int TotalCount { get; }
+        public string? Day { get; }
+        public bool NewestFirst { get; }
         public ConnectionHistoryEntry[] Entries { get; }
 
         [JsonConstructor]
-        public TwMessageReadConnectionHistory(int offset, int count, int totalCount, ConnectionHistoryEntry[] entries) :
+        public TwMessageReadConnectionHistory(int offset, int count, int totalCount, ConnectionHistoryEntry[] entries, string? day = null, bool newestFirst = false) :
             base(MessageType.READ_CONNECTION_HISTORY)
         {
             Offset = offset;
             Count = count;
             TotalCount = totalCount;
+            Day = day;
+            NewestFirst = newestFirst;
             Entries = entries;
         }
 
         public static TwMessageReadConnectionHistory CreateRequest(int offset, int count)
         {
-            return new TwMessageReadConnectionHistory(offset, count, 0, Array.Empty<ConnectionHistoryEntry>());
+            return new TwMessageReadConnectionHistory(offset, count, 0, Array.Empty<ConnectionHistoryEntry>(), null, false);
+        }
+
+        public static TwMessageReadConnectionHistory CreateDayRequest(string day, int offset, int count, bool newestFirst = true)
+        {
+            return new TwMessageReadConnectionHistory(offset, count, 0, Array.Empty<ConnectionHistoryEntry>(), day, newestFirst);
         }
 
 #pragma warning disable IDE0079 // Remove unnecessary suppression
@@ -316,7 +328,34 @@ namespace pylorak.TinyWall
 #pragma warning restore IDE0079 // Remove unnecessary suppression
         public TwMessageReadConnectionHistory CreateResponse(int totalCount, ConnectionHistoryEntry[] entries)
         {
-            return new TwMessageReadConnectionHistory(Offset, Count, totalCount, entries);
+            return new TwMessageReadConnectionHistory(Offset, Count, totalCount, entries, Day, NewestFirst);
+        }
+    }
+
+    public record TwMessageReadConnectionHistoryDays : TwMessage
+    {
+        public int TotalCount { get; }
+        public HistoryDayInfo[] Days { get; }
+
+        [JsonConstructor]
+        public TwMessageReadConnectionHistoryDays(int totalCount, HistoryDayInfo[] days) :
+            base(MessageType.READ_CONNECTION_HISTORY_DAYS)
+        {
+            TotalCount = totalCount;
+            Days = days;
+        }
+
+        public static TwMessageReadConnectionHistoryDays CreateRequest()
+        {
+            return new TwMessageReadConnectionHistoryDays(0, Array.Empty<HistoryDayInfo>());
+        }
+
+#pragma warning disable IDE0079 // Remove unnecessary suppression
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static")]
+#pragma warning restore IDE0079 // Remove unnecessary suppression
+        public TwMessageReadConnectionHistoryDays CreateResponse(int totalCount, HistoryDayInfo[] days)
+        {
+            return new TwMessageReadConnectionHistoryDays(totalCount, days);
         }
     }
 

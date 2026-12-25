@@ -15,6 +15,7 @@ namespace pylorak.TinyWall
         GET_PROCESS_DETAILS,
         READ_FW_LOG,
         READ_CONNECTION_HISTORY,
+        READ_CONNECTION_HISTORY_DAYS,
         GET_CUSTOM_HOSTS,
         IS_LOCKED,
 

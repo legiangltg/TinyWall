@@ -6,15 +6,26 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace pylorak.TinyWall
 {
     internal sealed class ConnectionHistoryForm : Form
     {
+        private const int DaySubPageSize = 2000;
+
         private readonly TinyWallController Controller;
         private readonly DarkModeCS? DarkMode;
         private readonly WmPaintFilter? ListRepaintFilter;
+
+        private readonly ComboBox cmbDay;
+        private readonly Button btnNewerDay;
+        private readonly Button btnOlderDay;
+        private readonly Button btnPrevPage;
+        private readonly Label lblPageInfo;
+        private readonly Button btnNextPage;
+        private readonly Label lblTotalAll;
 
         private readonly ListView list;
         private readonly CheckBox chkShowBlocked;
@@ -30,6 +41,14 @@ namespace pylorak.TinyWall
         private readonly Button btnRefresh;
         private readonly Button btnClose;
         private readonly ContextMenuStrip ctxMenu;
+
+        private HistoryDayInfo[] AvailableDays = Array.Empty<HistoryDayInfo>();
+        private int TotalAllCount;
+        private int CurrentDayTotalCount;
+        private int CurrentSubPage;
+        private int LoadGeneration;
+        private bool IsLoading;
+        private bool SuppressDayEvent;
 
         private List<ConnectionHistoryEntry> AllEntries = new();
         private List<ConnectionHistoryEntry> FilteredEntries = new();
@@ -62,10 +81,105 @@ namespace pylorak.TinyWall
             mnuOpenFolder.Click += (_, _) => OpenFirstSelectedFolder();
             ctxMenu.Items.AddRange(new ToolStripItem[] { mnuDelete, new ToolStripSeparator(), mnuCopyRemote, mnuCopyPath, mnuCopyCmd, mnuOpenFolder });
 
+            // Top day-based pagination bar
+            var lblDay = new Label
+            {
+                Text = Utils.T("Day:", "Ngày:"),
+                Location = new Point(12, 14),
+                AutoSize = true
+            };
+            cmbDay = new ComboBox
+            {
+                Location = new Point(56, 10),
+                Width = 175,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cmbDay.SelectedIndexChanged += (_, _) =>
+            {
+                if (!SuppressDayEvent && cmbDay.SelectedIndex >= 0)
+                {
+                    CurrentSubPage = 0;
+                    _ = LoadSelectedDayAsync(preservePage: false);
+                }
+            };
+
+            btnNewerDay = new Button
+            {
+                Text = Utils.T("< Newer", "< Mới hơn"),
+                Location = new Point(237, 9),
+                Size = new Size(84, 24)
+            };
+            btnNewerDay.Click += (_, _) =>
+            {
+                if (cmbDay.SelectedIndex > 0)
+                    cmbDay.SelectedIndex--;
+            };
+
+            btnOlderDay = new Button
+            {
+                Text = Utils.T("Older >", "Cũ hơn >"),
+                Location = new Point(325, 9),
+                Size = new Size(84, 24)
+            };
+            btnOlderDay.Click += (_, _) =>
+            {
+                if (cmbDay.SelectedIndex >= 0 && cmbDay.SelectedIndex + 1 < cmbDay.Items.Count)
+                    cmbDay.SelectedIndex++;
+            };
+
+            btnPrevPage = new Button
+            {
+                Text = "<",
+                Location = new Point(428, 9),
+                Size = new Size(30, 24)
+            };
+            btnPrevPage.Click += (_, _) =>
+            {
+                if (CurrentSubPage > 0)
+                {
+                    CurrentSubPage--;
+                    _ = LoadSelectedDayAsync(preservePage: true);
+                }
+            };
+
+            lblPageInfo = new Label
+            {
+                Text = Utils.T("Page 1 / 1", "Trang 1 / 1"),
+                Location = new Point(462, 14),
+                Size = new Size(110, 18),
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+
+            btnNextPage = new Button
+            {
+                Text = ">",
+                Location = new Point(576, 9),
+                Size = new Size(30, 24)
+            };
+            btnNextPage.Click += (_, _) =>
+            {
+                int totalPages = Math.Max(1, (CurrentDayTotalCount + DaySubPageSize - 1) / DaySubPageSize);
+                if (CurrentSubPage + 1 < totalPages)
+                {
+                    CurrentSubPage++;
+                    _ = LoadSelectedDayAsync(preservePage: true);
+                }
+            };
+
+            lblTotalAll = new Label
+            {
+                Text = string.Empty,
+                Location = new Point(620, 14),
+                Size = new Size(488, 18),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                TextAlign = ContentAlignment.MiddleRight,
+                AutoEllipsis = true
+            };
+
             list = new ListView
             {
-                Location = new Point(12, 12),
-                Size = new Size(1096, 434),
+                Location = new Point(12, 42),
+                Size = new Size(1096, 404),
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                 View = View.Details,
                 VirtualMode = true,
@@ -204,6 +318,8 @@ namespace pylorak.TinyWall
 
             this.Controls.AddRange(new Control[]
             {
+                lblDay, cmbDay, btnNewerDay, btnOlderDay,
+                btnPrevPage, lblPageInfo, btnNextPage, lblTotalAll,
                 list, chkShowBlocked, chkShowClosed, chkShowInternet, chkShowLocal,
                 lblSearch, txtSearch, lblStatus,
                 btnStats, btnExportCsv, btnDeleteSelected, btnClearAll, btnRefresh, btnClose
@@ -288,8 +404,166 @@ namespace pylorak.TinyWall
 
         private void LoadHistory()
         {
-            AllEntries = GlobalInstances.Controller.ReadAllConnectionHistory();
+            string? keepDay = (cmbDay.SelectedIndex >= 0 && cmbDay.SelectedIndex < AvailableDays.Length)
+                ? AvailableDays[cmbDay.SelectedIndex].Date
+                : null;
+            _ = LoadDaysAndCurrentPageAsync(keepDay, preservePage: false);
+        }
+
+        private async Task LoadDaysAndCurrentPageAsync(string? preferredDay, bool preservePage)
+        {
+            int gen = ++LoadGeneration;
+            SetLoadingState(true);
+
+            try
+            {
+                var (days, totalAll) = await Task.Run(() =>
+                {
+                    var d = GlobalInstances.Controller.ReadConnectionHistoryDays(out int t);
+                    return (d, t);
+                });
+
+                if (this.IsDisposed || gen != LoadGeneration)
+                    return;
+
+                AvailableDays = days;
+                TotalAllCount = totalAll;
+
+                SuppressDayEvent = true;
+                try
+                {
+                    cmbDay.Items.Clear();
+                    foreach (var d in AvailableDays)
+                        cmbDay.Items.Add($"{d.Date}  ({d.Count:N0})");
+
+                    if (AvailableDays.Length > 0)
+                    {
+                        int targetIdx = 0;
+                        if (!string.IsNullOrEmpty(preferredDay))
+                        {
+                            for (int i = 0; i < AvailableDays.Length; ++i)
+                            {
+                                if (string.Equals(AvailableDays[i].Date, preferredDay, StringComparison.Ordinal))
+                                {
+                                    targetIdx = i;
+                                    break;
+                                }
+                            }
+                        }
+                        cmbDay.SelectedIndex = targetIdx;
+                    }
+                }
+                finally
+                {
+                    SuppressDayEvent = false;
+                }
+
+                if (!preservePage)
+                    CurrentSubPage = 0;
+
+                if (AvailableDays.Length == 0)
+                {
+                    CurrentDayTotalCount = 0;
+                    AllEntries = new List<ConnectionHistoryEntry>();
+                    ApplyFilterAndSort();
+                    SetLoadingState(false);
+                    return;
+                }
+
+                await LoadSelectedDayCoreAsync(gen, preservePage);
+            }
+            catch
+            {
+                if (!this.IsDisposed && gen == LoadGeneration)
+                    SetLoadingState(false);
+            }
+        }
+
+        private async Task LoadSelectedDayAsync(bool preservePage)
+        {
+            int gen = ++LoadGeneration;
+            SetLoadingState(true);
+            try
+            {
+                await LoadSelectedDayCoreAsync(gen, preservePage);
+            }
+            catch
+            {
+                if (!this.IsDisposed && gen == LoadGeneration)
+                    SetLoadingState(false);
+            }
+        }
+
+        private async Task LoadSelectedDayCoreAsync(int gen, bool preservePage)
+        {
+            if (cmbDay.SelectedIndex < 0 || cmbDay.SelectedIndex >= AvailableDays.Length)
+            {
+                CurrentDayTotalCount = 0;
+                AllEntries = new List<ConnectionHistoryEntry>();
+                ApplyFilterAndSort();
+                SetLoadingState(false);
+                return;
+            }
+
+            string dayIso = AvailableDays[cmbDay.SelectedIndex].Date;
+            int offset = Math.Max(0, CurrentSubPage * DaySubPageSize);
+
+            var (entries, dayTotal) = await Task.Run(() =>
+            {
+                var arr = GlobalInstances.Controller.ReadConnectionHistoryDayPage(dayIso, offset, DaySubPageSize, newestFirst: true, out int dt);
+                return (arr, dt);
+            });
+
+            if (this.IsDisposed || gen != LoadGeneration)
+                return;
+
+            int totalPages = Math.Max(1, (dayTotal + DaySubPageSize - 1) / DaySubPageSize);
+            if (!preservePage || CurrentSubPage >= totalPages)
+            {
+                if (CurrentSubPage >= totalPages)
+                {
+                    CurrentSubPage = totalPages - 1;
+                    offset = CurrentSubPage * DaySubPageSize;
+                    entries = await Task.Run(() => GlobalInstances.Controller.ReadConnectionHistoryDayPage(dayIso, offset, DaySubPageSize, newestFirst: true, out dayTotal));
+                    if (this.IsDisposed || gen != LoadGeneration)
+                        return;
+                }
+            }
+
+            CurrentDayTotalCount = dayTotal;
+            AllEntries = new List<ConnectionHistoryEntry>(entries);
             ApplyFilterAndSort();
+            SetLoadingState(false);
+        }
+
+        private void SetLoadingState(bool loading)
+        {
+            IsLoading = loading;
+            UpdatePaginationControls();
+            if (loading)
+            {
+                lblStatus.Text = Utils.T("Loading history...", "Đang tải lịch sử...");
+            }
+        }
+
+        private void UpdatePaginationControls()
+        {
+            int dayCount = AvailableDays.Length;
+            int dayIdx = cmbDay.SelectedIndex;
+            int totalPages = Math.Max(1, (CurrentDayTotalCount + DaySubPageSize - 1) / DaySubPageSize);
+            int curPage = Math.Min(totalPages, CurrentSubPage + 1);
+
+            cmbDay.Enabled = !IsLoading && dayCount > 0;
+            btnNewerDay.Enabled = !IsLoading && dayIdx > 0;
+            btnOlderDay.Enabled = !IsLoading && dayIdx >= 0 && (dayIdx + 1 < dayCount);
+            btnPrevPage.Enabled = !IsLoading && CurrentSubPage > 0;
+            btnNextPage.Enabled = !IsLoading && (CurrentSubPage + 1 < totalPages);
+            btnRefresh.Enabled = !IsLoading;
+
+            lblPageInfo.Text = Utils.T($"Page {curPage} / {totalPages}", $"Trang {curPage} / {totalPages}");
+            lblTotalAll.Text = Utils.T(
+                $"Days: {dayCount:N0}   |   Total all days: {TotalAllCount:N0}",
+                $"Số ngày: {dayCount:N0}   |   Tổng tất cả: {TotalAllCount:N0}");
         }
 
         private void ApplyFilterAndSort()
@@ -416,9 +690,13 @@ namespace pylorak.TinyWall
 
         private void UpdateStatusLabel()
         {
+            if (IsLoading)
+                return;
+
             lblStatus.Text = Utils.T(
-                $"Total: {AllEntries.Count}   |   Showing: {FilteredEntries.Count}   |   Selected: {list.SelectedIndices.Count}",
-                $"Tổng: {AllEntries.Count}   |   Đang hiện: {FilteredEntries.Count}   |   Đã chọn: {list.SelectedIndices.Count}");
+                $"Day total: {CurrentDayTotalCount:N0}   |   Loaded: {AllEntries.Count:N0}   |   Showing: {FilteredEntries.Count:N0}   |   Selected: {list.SelectedIndices.Count:N0}",
+                $"Trong ngày: {CurrentDayTotalCount:N0}   |   Đã tải: {AllEntries.Count:N0}   |   Đang hiện: {FilteredEntries.Count:N0}   |   Đã chọn: {list.SelectedIndices.Count:N0}");
+            UpdatePaginationControls();
         }
 
         private void DeleteSelected()
@@ -436,9 +714,10 @@ namespace pylorak.TinyWall
             var resp = GlobalInstances.Controller.DeleteConnectionHistory(ids.ToArray());
             if (resp == MessageType.DELETE_CONNECTION_HISTORY)
             {
-                var idSet = new HashSet<Guid>(ids);
-                AllEntries.RemoveAll(e => idSet.Contains(e.Id));
-                ApplyFilterAndSort();
+                string? keepDay = (cmbDay.SelectedIndex >= 0 && cmbDay.SelectedIndex < AvailableDays.Length)
+                    ? AvailableDays[cmbDay.SelectedIndex].Date
+                    : null;
+                _ = LoadDaysAndCurrentPageAsync(keepDay, preservePage: true);
             }
             else
             {
@@ -479,7 +758,7 @@ namespace pylorak.TinyWall
 
         private void ClearAllHistory()
         {
-            if (AllEntries.Count == 0)
+            if (TotalAllCount == 0 && AllEntries.Count == 0)
                 return;
 
             if (!Controller.EnsureUnlockedServer())
@@ -491,6 +770,12 @@ namespace pylorak.TinyWall
             var resp = GlobalInstances.Controller.ClearConnectionHistory();
             if (resp == MessageType.CLEAR_CONNECTION_HISTORY)
             {
+                AvailableDays = Array.Empty<HistoryDayInfo>();
+                TotalAllCount = 0;
+                CurrentDayTotalCount = 0;
+                CurrentSubPage = 0;
+                SuppressDayEvent = true;
+                try { cmbDay.Items.Clear(); } finally { SuppressDayEvent = false; }
                 AllEntries.Clear();
                 ApplyFilterAndSort();
             }

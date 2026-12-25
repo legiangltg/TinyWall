@@ -123,7 +123,7 @@ namespace pylorak.TinyWall
 
         public List<ConnectionHistoryEntry> ReadAllConnectionHistory()
         {
-            const int PageSize = 1000;
+            const int PageSize = 5000;
             var all = new List<ConnectionHistoryEntry>();
             int offset = 0;
 
@@ -142,6 +142,32 @@ namespace pylorak.TinyWall
             }
 
             return all;
+        }
+
+        public HistoryDayInfo[] ReadConnectionHistoryDays(out int totalCount)
+        {
+            var resp = Endpoint.QueueMessage(TwMessageReadConnectionHistoryDays.CreateRequest()).Response;
+            if (resp is TwMessageReadConnectionHistoryDays daysResp)
+            {
+                totalCount = daysResp.TotalCount;
+                return daysResp.Days;
+            }
+
+            totalCount = 0;
+            return Array.Empty<HistoryDayInfo>();
+        }
+
+        public ConnectionHistoryEntry[] ReadConnectionHistoryDayPage(string dayIso, int offset, int count, bool newestFirst, out int dayTotalCount)
+        {
+            var resp = Endpoint.QueueMessage(TwMessageReadConnectionHistory.CreateDayRequest(dayIso, offset, count, newestFirst)).Response;
+            if (resp is TwMessageReadConnectionHistory page)
+            {
+                dayTotalCount = page.TotalCount;
+                return page.Entries;
+            }
+
+            dayTotalCount = 0;
+            return Array.Empty<ConnectionHistoryEntry>();
         }
 
         public MessageType AddConnectionHistory(ConnectionHistoryEntry[] entries)

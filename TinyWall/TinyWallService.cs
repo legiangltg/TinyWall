@@ -1573,8 +1573,19 @@ namespace pylorak.TinyWall
                 case MessageType.READ_CONNECTION_HISTORY:
                     {
                         var args = (TwMessageReadConnectionHistory)req;
-                        var entries = ConnectionHistoryStore.ReadPage(args.Offset, args.Count, out int totalCount);
+                        ConnectionHistoryEntry[] entries;
+                        int totalCount;
+                        if (!string.IsNullOrEmpty(args.Day))
+                            entries = ConnectionHistoryStore.ReadDayPage(args.Day!, args.Offset, args.Count, args.NewestFirst, out totalCount);
+                        else
+                            entries = ConnectionHistoryStore.ReadPage(args.Offset, args.Count, out totalCount);
                         return args.CreateResponse(totalCount, entries);
+                    }
+                case MessageType.READ_CONNECTION_HISTORY_DAYS:
+                    {
+                        var args = (TwMessageReadConnectionHistoryDays)req;
+                        var days = ConnectionHistoryStore.GetAvailableDays(out int totalCount);
+                        return args.CreateResponse(totalCount, days);
                     }
                 case MessageType.ADD_CONNECTION_HISTORY:
                     {

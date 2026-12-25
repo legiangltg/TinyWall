@@ -37,6 +37,8 @@ namespace pylorak.TinyWall
     [JsonSerializable(typeof(TwMessageGetProcessDetails))]
     [JsonSerializable(typeof(TwMessageReadFwLog))]
     [JsonSerializable(typeof(TwMessageReadConnectionHistory))]
+    [JsonSerializable(typeof(TwMessageReadConnectionHistoryDays))]
+    [JsonSerializable(typeof(HistoryDayInfo))]
     [JsonSerializable(typeof(TwMessageAddConnectionHistory))]
     [JsonSerializable(typeof(TwMessageDeleteConnectionHistory))]
     [JsonSerializable(typeof(TwMessageGetCustomHosts))]
