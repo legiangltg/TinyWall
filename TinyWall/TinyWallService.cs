@@ -506,8 +506,12 @@ namespace pylorak.TinyWall
                     {
                         bool enableWsl2 = (VisibleState.Mode != FirewallMode.BlockAll) && ActiveConfig.Service.ActiveProfile.HasSpecialException("WSL_2");
                         InstallWsl2Filters(enableWsl2, fltCatTrx.Dictionary);
-                        InstallPortScanProtection(fltCatTrx.Dictionary);
-                        InstallRawSocketBlocks(fltCatTrx.Dictionary);
+                        if (ActiveConfig.Service.EnablePortScanProtection)
+                            InstallPortScanProtection(fltCatTrx.Dictionary);
+                        if (ActiveConfig.Service.EnableRawSocketBlock)
+                            InstallRawSocketBlocks(fltCatTrx.Dictionary);
+                        if (ActiveConfig.Service.ActiveProfile.BlockedInterfaces.Count > 0)
+                            InstallBlockedInterfaceFilters(ActiveConfig.Service.ActiveProfile.BlockedInterfaces, fltCatTrx.Dictionary);
                     }
 
                     InstallRules(rules, false, fltCatTrx.Dictionary);
@@ -937,6 +941,50 @@ namespace pylorak.TinyWall
             f.Conditions.Add(new LocalInterfaceCondition(ifAlias));
 
             InstallWfpFilter(f, FilterGroup.User, fltCatTrx);
+        }
+
+        private void InstallBlockedInterfaceFilters(List<string> blockedAliases, Dictionary<ulong, FilterGroup> fltCatTrx)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string rawAlias in blockedAliases)
+            {
+                string ifAlias = rawAlias?.Trim() ?? string.Empty;
+                if (ifAlias.Length == 0 || !seen.Add(ifAlias))
+                    continue;
+
+                try
+                {
+                    if (!LocalInterfaceCondition.InterfaceAliasExists(ifAlias))
+                        continue;
+
+                    LayerKeyEnum[] layers =
+                    {
+                        LayerKeyEnum.FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+                        LayerKeyEnum.FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+                        LayerKeyEnum.FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
+                        LayerKeyEnum.FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+                        LayerKeyEnum.FWPM_LAYER_OUTBOUND_ICMP_ERROR_V4,
+                        LayerKeyEnum.FWPM_LAYER_OUTBOUND_ICMP_ERROR_V6,
+                        LayerKeyEnum.FWPM_LAYER_INBOUND_ICMP_ERROR_V4,
+                        LayerKeyEnum.FWPM_LAYER_INBOUND_ICMP_ERROR_V6
+                    };
+
+                    foreach (var layer in layers)
+                    {
+                        using var f = new Filter(
+                            $"Block Interface ({ifAlias})",
+                            string.Empty,
+                            TINYWALL_PROVIDER_KEY,
+                            FilterActions.FWP_ACTION_BLOCK,
+                            (ulong)FilterWeights.LanBlock);
+                        f.LayerKey = GetLayerKey(layer);
+                        f.SublayerKey = GetSublayerKey(layer);
+                        f.Conditions.Add(new LocalInterfaceCondition(ifAlias));
+                        InstallWfpFilter(f, FilterGroup.User, fltCatTrx);
+                    }
+                }
+                catch { }
+            }
         }
 
         private void InstallRawSocketPermit(RuleDef rule, LayerKeyEnum layer, Dictionary<ulong, FilterGroup> fltCatTrx)

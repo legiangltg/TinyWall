@@ -62,6 +62,9 @@ namespace pylorak.TinyWall
         public List<LanIpRule> LanRules { get; set; } = new List<LanIpRule>();
 
         [DataMember(EmitDefaultValue = false)]
+        public List<string> BlockedInterfaces { get; set; } = new List<string>();
+
+        [DataMember(EmitDefaultValue = false)]
         public bool DisplayOffBlock { get; set; } = false;
 
         public ServerProfileConfiguration()
@@ -177,6 +180,7 @@ namespace pylorak.TinyWall
             AppExceptions ??= new List<FirewallExceptionV3>();
             ScheduledRules ??= new List<ScheduledRule>();
             LanRules ??= new List<LanIpRule>();
+            BlockedInterfaces ??= new List<string>();
             DedupExceptions(AppExceptions);
         } // method
 
@@ -243,6 +247,12 @@ namespace pylorak.TinyWall
 
         [DataMember(EmitDefaultValue = false)]
         public bool EnableExeHashGuard { get; set; } = false;
+
+        [DataMember]
+        public bool EnablePortScanProtection { get; set; } = true;
+
+        [DataMember]
+        public bool EnableRawSocketBlock { get; set; } = true;
 
         [DataMember(EmitDefaultValue = false)]
         public FirewallMode StartupMode { get; set; } = FirewallMode.Normal;

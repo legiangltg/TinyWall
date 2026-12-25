@@ -16,51 +16,121 @@ namespace pylorak.TinyWall
     internal enum BlockPromptDecision
     {
         Dismiss = 0,
-        AllowPermanent = 1,
+        AllowAll = 1,
         Allow5Minutes = 2,
         HardBlock = 3,
-        IgnoreApp = 4
+        IgnoreApp = 4,
+        ApplyCustomRule = 5
+    }
+
+    internal enum PopupRuleScope
+    {
+        App = 0,
+        Ip = 1,
+        Port = 2,
+        AppAndIp = 3,
+        AppAndPort = 4,
+        IpAndPort = 5,
+        AppAndIpAndPort = 6
     }
 
     internal sealed class BlockNotifyForm : Form
     {
+        private sealed class ScopeOption
+        {
+            public PopupRuleScope Scope { get; }
+            public string Label { get; }
+            public bool Available { get; }
+
+            public ScopeOption(PopupRuleScope scope, string label, bool available)
+            {
+                Scope = scope;
+                Label = label;
+                Available = available;
+            }
+
+            public override string ToString() => Label;
+        }
+
+        private sealed class DirectionOption
+        {
+            public RuleDirection Direction { get; }
+            public string Label { get; }
+
+            public DirectionOption(RuleDirection direction, string label)
+            {
+                Direction = direction;
+                Label = label;
+            }
+
+            public override string ToString() => Label;
+        }
+
         private static readonly HttpClient GeoIpHttpClient = new() { Timeout = TimeSpan.FromSeconds(3) };
 
         private readonly System.Windows.Forms.Timer CloseTimer;
         private readonly CancellationTokenSource LookupCts = new();
-        private int RemainingSeconds = 20;
+        private int RemainingSeconds = 25;
         private readonly Button btnDismiss;
         private readonly Label lblDomain;
         private readonly Label lblGeo;
+        private readonly Label lblPreview;
+        private readonly ComboBox cmbScope;
+        private readonly ComboBox cmbDirection;
+        private readonly Button btnRuleAllow;
+        private readonly Button btnRuleBlock;
         private readonly ToolTip tip;
         private readonly DarkModeCS? DarkMode;
 
+        private readonly string AppDisplayName;
+        private readonly string RemoteIpText;
+        private readonly int TargetPort;
+        private readonly Protocol ConnProtocol;
+
         internal BlockPromptDecision Decision { get; private set; } = BlockPromptDecision.Dismiss;
+        internal bool CustomRuleIsAllow { get; private set; }
+        internal PopupRuleScope SelectedScope { get; private set; } = PopupRuleScope.App;
+        internal RuleDirection SelectedDirection { get; private set; }
 
         protected override bool ShowWithoutActivation => true;
 
         internal BlockNotifyForm(FirewallLogEntry entry)
         {
+            RuleDirection connDir = (entry.Direction == RuleDirection.In) ? RuleDirection.In : RuleDirection.Out;
+            SelectedDirection = connDir;
+            ConnProtocol = entry.Protocol;
+
             this.Text = Utils.T("TinyWall - Connection Blocked", "TinyWall - Đã chặn kết nối");
             this.Icon = Resources.Icons.firewall;
             this.FormBorderStyle = FormBorderStyle.FixedToolWindow;
             this.StartPosition = FormStartPosition.Manual;
             this.TopMost = true;
             this.ShowInTaskbar = false;
-            this.ClientSize = new Size(464, 238);
+            this.ClientSize = new Size(560, 354);
             Utils.SetRightToLeft(this);
 
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            this.Location = new Point(wa.Right - this.Width - 14, wa.Bottom - this.Height - 14);
+            int x = Math.Max(wa.Left + 8, wa.Right - this.Width - 14);
+            int y = Math.Max(wa.Top + 8, wa.Bottom - this.Height - 14);
+            this.Location = new Point(x, y);
 
-            tip = new ToolTip { AutoPopDelay = 10000, InitialDelay = 250 };
+            tip = new ToolTip { AutoPopDelay = 12000, InitialDelay = 200 };
 
             string appPath = entry.AppPath ?? string.Empty;
-            string appName = string.IsNullOrEmpty(appPath) ? Utils.T("Unknown", "Không rõ") : Path.GetFileName(appPath);
+            bool hasValidApp = !string.IsNullOrEmpty(appPath) && !string.Equals(appPath, "System", StringComparison.OrdinalIgnoreCase);
+            AppDisplayName = string.IsNullOrEmpty(appPath) ? Utils.T("Unknown", "Không rõ") : Path.GetFileName(appPath);
+
             IPAddress? remoteAddrObj = entry.RemoteIp is null ? null : new IPAddress(entry.RemoteIp);
-            if (remoteAddrObj != null && remoteAddrObj.IsIPv4MappedToIPv6)
+            if ((remoteAddrObj != null) && remoteAddrObj.IsIPv4MappedToIPv6)
                 remoteAddrObj = remoteAddrObj.MapToIPv4();
-            string remoteIp = remoteAddrObj?.ToString() ?? string.Empty;
+            RemoteIpText = remoteAddrObj?.ToString() ?? string.Empty;
+            bool hasRemoteIp = (remoteAddrObj != null)
+                && !IPAddress.IsLoopback(remoteAddrObj)
+                && !remoteAddrObj.Equals(IPAddress.Any)
+                && !remoteAddrObj.Equals(IPAddress.IPv6Any);
+
+            TargetPort = (connDir == RuleDirection.In) ? entry.LocalPort : entry.RemotePort;
+            bool hasPort = TargetPort > 0;
 
             RemoteNetworkKind netKind = (remoteAddrObj != null)
                 ? NetworkClassifier.ClassifyRemoteAddress(remoteAddrObj, NetworkClassifier.GetLocalSubnets())
@@ -74,31 +144,31 @@ namespace pylorak.TinyWall
             };
 
             string fwdDomain = string.Empty;
-            if (!string.IsNullOrEmpty(remoteIp))
+            if (!string.IsNullOrEmpty(RemoteIpText))
             {
                 var fwdMap = DnsCacheResolver.SnapshotIpToDomainMap();
-                fwdMap.TryGetValue(remoteIp, out fwdDomain!);
+                fwdMap.TryGetValue(RemoteIpText, out fwdDomain!);
                 fwdDomain ??= string.Empty;
             }
 
-            string dirText = (entry.Direction == RuleDirection.In)
-                ? Utils.T("Inbound", "Chiều vào")
-                : ((entry.Direction == RuleDirection.Out) ? Utils.T("Outbound", "Chiều ra") : string.Empty);
+            string dirText = (connDir == RuleDirection.In)
+                ? Utils.T("Inbound (In)", "Chiều Vào (Inbound)")
+                : Utils.T("Outbound (Out)", "Chiều Ra (Outbound)");
 
             var lblHeader = new Label
             {
-                Text = Utils.T($"Blocked {dirText}: {appName}", $"Đã chặn {dirText}: {appName}"),
+                Text = Utils.T($"Blocked {dirText}: {AppDisplayName}", $"Đã chặn {dirText}: {AppDisplayName}"),
                 Font = new Font(this.Font, FontStyle.Bold),
                 Location = new Point(12, 10),
-                Size = new Size(440, 20),
+                Size = new Size(536, 20),
                 AutoEllipsis = true
             };
 
             var lblPath = new Label
             {
-                Text = appPath,
-                Location = new Point(12, 33),
-                Size = new Size(440, 19),
+                Text = string.IsNullOrEmpty(appPath) ? Utils.T("Application: (Unknown)", "Ứng dụng: (Không rõ)") : appPath,
+                Location = new Point(12, 32),
+                Size = new Size(536, 18),
                 AutoEllipsis = true
             };
             if (!string.IsNullOrEmpty(appPath))
@@ -107,10 +177,10 @@ namespace pylorak.TinyWall
             var lblTarget = new Label
             {
                 Text = Utils.T(
-                    $"Target: {entry.Protocol}  {remoteIp}:{entry.RemotePort}  [{netLabel}]   |   Local port: {entry.LocalPort}",
-                    $"Đích: {entry.Protocol}  {remoteIp}:{entry.RemotePort}  [{netLabel}]   |   Cổng nguồn: {entry.LocalPort}"),
-                Location = new Point(12, 56),
-                Size = new Size(440, 19),
+                    $"Target: {entry.Protocol}  {RemoteIpText}:{entry.RemotePort}  [{netLabel}]   |   Local port: {entry.LocalPort}",
+                    $"Đích: {entry.Protocol}  {RemoteIpText}:{entry.RemotePort}  [{netLabel}]   |   Cổng nội bộ: {entry.LocalPort}"),
+                Location = new Point(12, 53),
+                Size = new Size(536, 18),
                 AutoEllipsis = true
             };
 
@@ -123,8 +193,8 @@ namespace pylorak.TinyWall
             lblDomain = new Label
             {
                 Text = initDomainText,
-                Location = new Point(12, 78),
-                Size = new Size(440, 19),
+                Location = new Point(12, 74),
+                Size = new Size(536, 18),
                 AutoEllipsis = true
             };
 
@@ -135,66 +205,170 @@ namespace pylorak.TinyWall
             lblGeo = new Label
             {
                 Text = initGeoText,
-                Location = new Point(12, 100),
-                Size = new Size(440, 20),
+                Location = new Point(12, 95),
+                Size = new Size(536, 18),
                 AutoEllipsis = true
             };
 
-            var lblQuestion = new Label
+            // Quick 1-click buttons
+            var btnAllowAll = new Button
             {
-                Text = Utils.T("Allow this application to access the network?", "Cho phép ứng dụng này truy cập mạng?"),
-                Location = new Point(12, 128),
-                Size = new Size(440, 20)
-            };
-
-            var btnAllowPerm = new Button
-            {
-                Text = Utils.T("Allow Always", "Luôn cho phép"),
-                Location = new Point(12, 154),
-                Size = new Size(136, 30),
+                Text = Utils.T("Allow All (In & Out)", "Allow tất cả (Vào & Ra)"),
+                Location = new Point(12, 122),
+                Size = new Size(174, 28),
+                Enabled = hasValidApp,
                 Image = GlobalInstances.ApplyBtnIcon,
-                TextImageRelation = TextImageRelation.ImageBeforeText
+                TextImageRelation = TextImageRelation.ImageBeforeText,
+                UseVisualStyleBackColor = true
             };
-            btnAllowPerm.Click += (_, _) => Choose(BlockPromptDecision.AllowPermanent);
+            tip.SetToolTip(btnAllowAll, Utils.T($"Whitelist whole application {AppDisplayName} (In & Out)", $"Mở khóa toàn bộ ứng dụng {AppDisplayName} (cả Vào & Ra)"));
+            btnAllowAll.Click += (_, _) => Choose(BlockPromptDecision.AllowAll);
 
             var btnAllowTemp = new Button
             {
                 Text = Utils.T("Allow 5 Mins", "Cho phép 5 phút"),
-                Location = new Point(156, 154),
-                Size = new Size(136, 30)
+                Location = new Point(193, 122),
+                Size = new Size(174, 28),
+                Enabled = hasValidApp,
+                UseVisualStyleBackColor = true
             };
+            tip.SetToolTip(btnAllowTemp, Utils.T("Temporarily allow this app for 5 minutes", "Tạm cho phép ứng dụng này trong 5 phút"));
             btnAllowTemp.Click += (_, _) => Choose(BlockPromptDecision.Allow5Minutes);
 
             var btnHardBlock = new Button
             {
                 Text = Utils.T("Hard Block (In & Out)", "Chặn cứng (Vào & Ra)"),
-                Location = new Point(300, 154),
-                Size = new Size(152, 30),
+                Location = new Point(374, 122),
+                Size = new Size(174, 28),
+                Enabled = hasValidApp,
                 Image = GlobalInstances.RemoveBtnIcon,
-                TextImageRelation = TextImageRelation.ImageBeforeText
+                TextImageRelation = TextImageRelation.ImageBeforeText,
+                UseVisualStyleBackColor = true
             };
+            tip.SetToolTip(btnHardBlock, Utils.T($"Hard block {AppDisplayName} for all In & Out traffic", $"Chặn cứng hoàn toàn {AppDisplayName} (cả Vào & Ra)"));
             btnHardBlock.Click += (_, _) => Choose(BlockPromptDecision.HardBlock);
 
+            // ComboBox custom rule builder
+            var grpRule = new GroupBox
+            {
+                Text = Utils.T("Custom Rule Builder (1, 2 or 3 conditions)", "Tùy chọn quy tắc chi tiết (1, 2 hoặc 3 điều kiện)"),
+                Location = new Point(12, 158),
+                Size = new Size(536, 146)
+            };
+
+            var lblScope = new Label
+            {
+                Text = Utils.T("Condition scope:", "Điều kiện / Phạm vi:"),
+                Location = new Point(12, 27),
+                AutoSize = true
+            };
+            cmbScope = new ComboBox
+            {
+                Location = new Point(148, 23),
+                Width = 374,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+
+            string portTag = hasPort ? $":{TargetPort} ({ConnProtocol})" : Utils.T("(no port)", "(không có cổng)");
+            string ipTag = hasRemoteIp ? RemoteIpText : Utils.T("(no IP)", "(không có IP)");
+            var scopes = new List<ScopeOption>
+            {
+                new ScopeOption(PopupRuleScope.App, Utils.T($"1. Application only — {AppDisplayName}", $"1. Chỉ Ứng dụng (App) — {AppDisplayName}"), hasValidApp),
+                new ScopeOption(PopupRuleScope.Ip, Utils.T($"2. IP Address only — {ipTag}", $"2. Chỉ Địa chỉ IP — {ipTag}"), hasRemoteIp),
+                new ScopeOption(PopupRuleScope.Port, Utils.T($"3. Port only — {portTag}", $"3. Chỉ Cổng (Port) — {portTag}"), hasPort),
+                new ScopeOption(PopupRuleScope.AppAndIp, Utils.T($"4. App + IP — {AppDisplayName} & {ipTag}", $"4. Kết hợp 2 ĐK: Ứng dụng + IP"), hasValidApp && hasRemoteIp),
+                new ScopeOption(PopupRuleScope.AppAndPort, Utils.T($"5. App + Port — {AppDisplayName} & {portTag}", $"5. Kết hợp 2 ĐK: Ứng dụng + Port"), hasValidApp && hasPort),
+                new ScopeOption(PopupRuleScope.IpAndPort, Utils.T($"6. IP + Port — {ipTag} & {portTag}", $"6. Kết hợp 2 ĐK: IP + Port"), hasRemoteIp && hasPort),
+                new ScopeOption(PopupRuleScope.AppAndIpAndPort, Utils.T($"7. App + IP + Port — {AppDisplayName} & {ipTag}:{TargetPort}", $"7. Kết hợp 3 ĐK: Ứng dụng + IP + Port"), hasValidApp && hasRemoteIp && hasPort)
+            };
+            foreach (var s in scopes)
+                cmbScope.Items.Add(s);
+
+            int defaultScopeIdx = scopes.FindIndex(s => s.Available);
+            cmbScope.SelectedIndex = (defaultScopeIdx >= 0) ? defaultScopeIdx : 0;
+
+            var lblDir = new Label
+            {
+                Text = Utils.T("Direction:", "Chiều áp dụng:"),
+                Location = new Point(12, 59),
+                AutoSize = true
+            };
+            cmbDirection = new ComboBox
+            {
+                Location = new Point(148, 55),
+                Width = 374,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cmbDirection.Items.Add(new DirectionOption(RuleDirection.In, Utils.T("Inbound only (In)", "Chỉ chiều Vào (Inbound)")));
+            cmbDirection.Items.Add(new DirectionOption(RuleDirection.Out, Utils.T("Outbound only (Out)", "Chỉ chiều Ra (Outbound)")));
+            cmbDirection.Items.Add(new DirectionOption(RuleDirection.InOut, Utils.T("Both Inbound & Outbound (In & Out)", "Cả 2 chiều (Vào & Ra)")));
+            cmbDirection.SelectedIndex = (connDir == RuleDirection.In) ? 0 : 1;
+
+            lblPreview = new Label
+            {
+                Location = new Point(12, 85),
+                Size = new Size(510, 18),
+                AutoEllipsis = true
+            };
+
+            btnRuleAllow = new Button
+            {
+                Text = Utils.T("ALLOW (Selected)", "CHO PHÉP (Theo lựa chọn)"),
+                Location = new Point(12, 108),
+                Size = new Size(250, 28),
+                Image = GlobalInstances.ApplyBtnIcon,
+                TextImageRelation = TextImageRelation.ImageBeforeText,
+                UseVisualStyleBackColor = true
+            };
+            btnRuleAllow.Click += (_, _) => ChooseCustomRule(true);
+
+            btnRuleBlock = new Button
+            {
+                Text = Utils.T("BLOCK (Selected)", "CHẶN (Theo lựa chọn)"),
+                Location = new Point(272, 108),
+                Size = new Size(250, 28),
+                Image = GlobalInstances.RemoveBtnIcon,
+                TextImageRelation = TextImageRelation.ImageBeforeText,
+                UseVisualStyleBackColor = true
+            };
+            btnRuleBlock.Click += (_, _) => ChooseCustomRule(false);
+
+            cmbScope.SelectedIndexChanged += (_, _) => UpdateRuleBuilderPreview();
+            cmbDirection.SelectedIndexChanged += (_, _) => UpdateRuleBuilderPreview();
+            UpdateRuleBuilderPreview();
+
+            grpRule.Controls.AddRange(new Control[]
+            {
+                lblScope, cmbScope, lblDir, cmbDirection, lblPreview, btnRuleAllow, btnRuleBlock
+            });
+
+            // Bottom strip
             var btnMute = new Button
             {
-                Text = Utils.T("Mute this app", "Tắt nhắc ứng dụng"),
-                Location = new Point(12, 194),
-                Size = new Size(136, 28)
+                Text = Utils.T("Mute alerts for this app", "Tắt nhắc ứng dụng này"),
+                Location = new Point(12, 314),
+                Size = new Size(200, 28),
+                Enabled = !string.IsNullOrEmpty(appPath),
+                UseVisualStyleBackColor = true
             };
+            tip.SetToolTip(btnMute, Utils.T("Stop showing popup alerts for this app in this session", "Không hiện popup nhắc cho ứng dụng này trong phiên chạy hiện tại"));
             btnMute.Click += (_, _) => Choose(BlockPromptDecision.IgnoreApp);
 
             btnDismiss = new Button
             {
                 Text = Utils.T($"Dismiss ({RemainingSeconds}s)", $"Đóng ({RemainingSeconds}s)"),
-                Location = new Point(300, 194),
-                Size = new Size(152, 28)
+                Location = new Point(398, 314),
+                Size = new Size(150, 28),
+                UseVisualStyleBackColor = true
             };
             btnDismiss.Click += (_, _) => Choose(BlockPromptDecision.Dismiss);
 
             this.Controls.AddRange(new Control[]
             {
-                lblHeader, lblPath, lblTarget, lblDomain, lblGeo, lblQuestion,
-                btnAllowPerm, btnAllowTemp, btnHardBlock, btnMute, btnDismiss
+                lblHeader, lblPath, lblTarget, lblDomain, lblGeo,
+                btnAllowAll, btnAllowTemp, btnHardBlock,
+                grpRule,
+                btnMute, btnDismiss
             });
 
             if (Utils.IsDarkModeActive(ActiveConfig.Controller))
@@ -203,7 +377,7 @@ namespace pylorak.TinyWall
             CloseTimer = new System.Windows.Forms.Timer { Interval = 1000 };
             CloseTimer.Tick += (_, _) =>
             {
-                if (this.ClientRectangle.Contains(this.PointToClient(Cursor.Position)))
+                if (cmbScope.DroppedDown || cmbDirection.DroppedDown || this.ClientRectangle.Contains(this.PointToClient(Cursor.Position)))
                     return;
 
                 RemainingSeconds--;
@@ -214,8 +388,57 @@ namespace pylorak.TinyWall
             };
             CloseTimer.Start();
 
-            if (!string.IsNullOrEmpty(remoteIp) && (netKind == RemoteNetworkKind.Internet || string.IsNullOrEmpty(fwdDomain)))
-                _ = PopulateRemoteIpInfoAsync(remoteIp, fwdDomain, netKind == RemoteNetworkKind.Internet, LookupCts.Token);
+            if (!string.IsNullOrEmpty(RemoteIpText) && ((netKind == RemoteNetworkKind.Internet) || string.IsNullOrEmpty(fwdDomain)))
+                _ = PopulateRemoteIpInfoAsync(RemoteIpText, fwdDomain, netKind == RemoteNetworkKind.Internet, LookupCts.Token);
+        }
+
+        private void UpdateRuleBuilderPreview()
+        {
+            if ((cmbScope.SelectedItem is not ScopeOption scopeOpt) || (cmbDirection.SelectedItem is not DirectionOption dirOpt))
+                return;
+
+            btnRuleAllow.Enabled = scopeOpt.Available;
+            btnRuleBlock.Enabled = scopeOpt.Available;
+
+            if (!scopeOpt.Available)
+            {
+                lblPreview.Text = Utils.T(
+                    "Unavailable: this blocked event lacks required App / IP / Port information.",
+                    "Không khả dụng: sự kiện này thiếu thông tin App / IP / Cổng tương ứng.");
+                return;
+            }
+
+            string dirName = dirOpt.Direction switch
+            {
+                RuleDirection.In => Utils.T("Inbound", "Vào"),
+                RuleDirection.Out => Utils.T("Outbound", "Ra"),
+                _ => Utils.T("In & Out", "Vào & Ra")
+            };
+
+            string scopeSummary = scopeOpt.Scope switch
+            {
+                PopupRuleScope.App => $"App: {AppDisplayName} | IP: * | Port: *",
+                PopupRuleScope.Ip => $"App: * | IP: {RemoteIpText} | Port: *",
+                PopupRuleScope.Port => $"App: * | IP: * | Port: {TargetPort} ({ConnProtocol})",
+                PopupRuleScope.AppAndIp => $"App: {AppDisplayName} | IP: {RemoteIpText} | Port: *",
+                PopupRuleScope.AppAndPort => $"App: {AppDisplayName} | IP: * | Port: {TargetPort} ({ConnProtocol})",
+                PopupRuleScope.IpAndPort => $"App: * | IP: {RemoteIpText} | Port: {TargetPort} ({ConnProtocol})",
+                PopupRuleScope.AppAndIpAndPort => $"App: {AppDisplayName} | IP: {RemoteIpText} | Port: {TargetPort} ({ConnProtocol})",
+                _ => string.Empty
+            };
+
+            lblPreview.Text = Utils.T($"Preview: {scopeSummary} | Dir: {dirName}", $"Áp dụng: {scopeSummary} | Chiều: {dirName}");
+        }
+
+        private void ChooseCustomRule(bool isAllow)
+        {
+            if ((cmbScope.SelectedItem is not ScopeOption scopeOpt) || !scopeOpt.Available || (cmbDirection.SelectedItem is not DirectionOption dirOpt))
+                return;
+
+            CustomRuleIsAllow = isAllow;
+            SelectedScope = scopeOpt.Scope;
+            SelectedDirection = dirOpt.Direction;
+            Choose(BlockPromptDecision.ApplyCustomRule);
         }
 
         private async Task PopulateRemoteIpInfoAsync(string ip, string fwdDomain, bool lookupGeo, CancellationToken ct)
@@ -225,7 +448,7 @@ namespace pylorak.TinyWall
             {
                 var dnsTask = Dns.GetHostEntryAsync(ip);
                 var completed = await Task.WhenAny(dnsTask, Task.Delay(2000, ct));
-                if (completed == dnsTask && !dnsTask.IsFaulted && !dnsTask.IsCanceled)
+                if ((completed == dnsTask) && !dnsTask.IsFaulted && !dnsTask.IsCanceled)
                 {
                     string host = dnsTask.Result.HostName ?? string.Empty;
                     if (!string.Equals(host, ip, StringComparison.OrdinalIgnoreCase))
@@ -267,7 +490,7 @@ namespace pylorak.TinyWall
                     string isp = string.Empty;
                     string org = string.Empty;
                     string asn = string.Empty;
-                    if (root.TryGetProperty("connection", out var connP) && connP.ValueKind == JsonValueKind.Object)
+                    if (root.TryGetProperty("connection", out var connP) && (connP.ValueKind == JsonValueKind.Object))
                     {
                         if (connP.TryGetProperty("isp", out var ispP)) isp = ispP.GetString() ?? string.Empty;
                         if (connP.TryGetProperty("org", out var orgP)) org = orgP.GetString() ?? string.Empty;

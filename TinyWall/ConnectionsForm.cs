@@ -134,6 +134,17 @@ namespace pylorak.TinyWall
             this.Controls.Add(btnClearFilter);
             this.Controls.Add(lblFilterCount);
 
+            var btnBlockedManager = new Button
+            {
+                Text = Utils.T("Rules && Block...", "Quy tắc && Chặn..."),
+                Location = new Point(this.ClientSize.Width - 157, 9),
+                Size = new Size(145, 24),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnBlockedManager.Click += (_, _) => Controller.ShowBlockedManager();
+            this.Controls.Add(btnBlockedManager);
+
             var colNote = new ColumnHeader
             {
                 Text = Utils.T("Note", "Ghi chú"),
@@ -161,6 +172,9 @@ namespace pylorak.TinyWall
                     EditSelectedNotes();
             };
 
+            var mnuUnblockPort = new ToolStripMenuItem(Utils.T("Unblock This Port Only...", "Mở chặn đúng cổng này..."), GlobalInstances.ApplyBtnIcon);
+            mnuUnblockPort.Click += mnuUnblockPort_Click;
+
             var mnuHardBlock = new ToolStripMenuItem(Utils.T("Hard Block App (In & Out)", "Chặn cứng ứng dụng (Vào & Ra)"), Resources.Icons.shield_red_small.ToBitmap());
             mnuHardBlock.Click += (_, _) => HardBlockSelectedApps();
 
@@ -170,17 +184,18 @@ namespace pylorak.TinyWall
             var mnuSchedule = new ToolStripMenuItem(Utils.T("Schedule Block / Unblock (In & Out)...", "Lên lịch Chặn / Mở chặn (Vào & Ra)..."), Resources.Icons.firewall.ToBitmap());
             mnuSchedule.Click += mnuSchedule_Click;
             int unblockIdx = contextMenuStrip1.Items.IndexOf(mnuUnblock);
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 1) : 1, mnuHardBlock);
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 2) : 2, mnuBlockRemoteIp);
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 3) : 3, mnuSchedule);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 1) : 1, mnuUnblockPort);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 2) : 2, mnuHardBlock);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 3) : 3, mnuBlockRemoteIp);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 4) : 4, mnuSchedule);
 
             var mnuConfigureLanIp = new ToolStripMenuItem(Utils.T("Configure LAN IP In/Out...", "Cấu hình IP LAN In/Out..."), Resources.Icons.network_drive_small);
             mnuConfigureLanIp.Click += mnuConfigureLanIp_Click;
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 4) : 4, mnuConfigureLanIp);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 5) : 5, mnuConfigureLanIp);
 
             var mnuEditNote = new ToolStripMenuItem(Utils.T("Edit Note...", "Sửa ghi chú..."), GlobalInstances.ModifyBtnIcon);
             mnuEditNote.Click += (_, _) => EditSelectedNotes();
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 5) : 5, mnuEditNote);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 6) : 6, mnuEditNote);
 
             var mnuLookupIpInfo = new ToolStripMenuItem(Utils.T("Lookup IP Info (Geo / ISP)...", "Tra cứu thông tin IP (Vị trí / ISP)..."), Resources.Icons.info);
             mnuLookupIpInfo.Click += async (_, _) => await LookupSelectedIpInfoAsync();
@@ -209,6 +224,23 @@ namespace pylorak.TinyWall
                 bool singleSel = (list.SelectedIndices.Count == 1);
                 bool canSchedule = singleSel && !string.IsNullOrEmpty(((ProcessInfo)list.SelectedItems[0].Tag).Path);
                 mnuSchedule.Enabled = canSchedule;
+
+                if (singleSel && TryExtractConnectionPortRule(list.SelectedItems[0], out string pProto, out bool pInbound, out int pPort, out _))
+                {
+                    var pPi = (ProcessInfo)list.SelectedItems[0].Tag;
+                    var pSubj = ResolveSmartSubjectForRow(pPi, pInbound, pPort);
+                    string dirShort = pInbound ? "In" : "Out";
+                    string svcHint = (pSubj is ServiceSubject ss) ? $" - {ss.ServiceName}" : string.Empty;
+                    mnuUnblockPort.Enabled = !string.IsNullOrEmpty(pPi.Path) || pPi.Package.HasValue;
+                    mnuUnblockPort.Text = Utils.T(
+                        $"Unblock This Port Only ({dirShort} {pProto} :{pPort}{svcHint})...",
+                        $"Mở chặn đúng cổng này ({dirShort} {pProto} :{pPort}{svcHint})...");
+                }
+                else
+                {
+                    mnuUnblockPort.Enabled = false;
+                    mnuUnblockPort.Text = Utils.T("Unblock This Port Only...", "Mở chặn đúng cổng này...");
+                }
 
                 bool canLanIp = false;
                 if (singleSel && TryParsePublicOrLanIp(list.SelectedItems[0].SubItems[COL_RADDR].Text, out _))
@@ -1812,10 +1844,132 @@ namespace pylorak.TinyWall
             }
         }
 
+        private static bool TryExtractConnectionPortRule(ListViewItem li, out string proto, out bool isInbound, out int port, out bool isLocalNet)
+        {
+            proto = li.SubItems[2].Text.Trim().ToUpperInvariant();
+            isInbound = false;
+            port = 0;
+            isLocalNet = string.Equals(li.SubItems[COL_NETWORK].Text.Trim(), "Local", StringComparison.OrdinalIgnoreCase);
+
+            if ((proto != "TCP") && (proto != "UDP"))
+                return false;
+
+            string dirText = li.SubItems[COL_DIRECTION].Text.Trim();
+            string stateText = li.SubItems[COL_STATE].Text.Trim();
+            int.TryParse(li.SubItems[3].Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int localPort);
+            int.TryParse(li.SubItems[5].Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int remotePort);
+
+            if (string.Equals(dirText, Resources.Messages.TrafficIn, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(stateText, "Listen", StringComparison.OrdinalIgnoreCase))
+            {
+                isInbound = true;
+                port = localPort;
+            }
+            else
+            {
+                isInbound = false;
+                port = remotePort;
+            }
+
+            return port > 0;
+        }
+
+        private static ExceptionSubject? ResolveSmartSubjectForRow(ProcessInfo pi, bool isInbound, int port)
+        {
+            if (pi.Package.HasValue)
+                return new AppContainerSubject(pi.Package.Value);
+
+            if (string.IsNullOrEmpty(pi.Path))
+                return null;
+
+            if (pi.Services.Count == 1)
+                return new ServiceSubject(pi.Path, pi.Services.First());
+
+            string fileName = System.IO.Path.GetFileName(pi.Path);
+            if (string.Equals(fileName, "svchost.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                string? inferredSvc = (isInbound, port) switch
+                {
+                    (false, 53) => "Dnscache",
+                    (_, 5355) => "Dnscache",
+                    (true, 3389) => "termservice",
+                    (false, 123) => "W32Time",
+                    (_, 67) or (_, 68) => "Dhcp",
+                    _ => null
+                };
+                if (!string.IsNullOrEmpty(inferredSvc))
+                    return new ServiceSubject(pi.Path, inferredSvc!);
+            }
+
+            return new ExecutableSubject(pi.Path);
+        }
+
+        private static FirewallExceptionV3? BuildPortExceptionForRow(ListViewItem li)
+        {
+            var pi = (ProcessInfo)li.Tag;
+            if (!TryExtractConnectionPortRule(li, out string proto, out bool isInbound, out int port, out bool isLocalNet))
+                return null;
+
+            ExceptionSubject? subj = ResolveSmartSubjectForRow(pi, isInbound, port);
+            if (subj == null)
+                return null;
+
+            string portStr = port.ToString(CultureInfo.InvariantCulture);
+            var pol = new TcpUdpPolicy
+            {
+                LocalNetworkOnly = isLocalNet
+            };
+            if (isInbound)
+            {
+                if (proto == "TCP") pol.AllowedLocalTcpListenerPorts = portStr;
+                else pol.AllowedLocalUdpListenerPorts = portStr;
+            }
+            else
+            {
+                if (proto == "TCP") pol.AllowedRemoteTcpConnectPorts = portStr;
+                else pol.AllowedRemoteUdpConnectPorts = portStr;
+            }
+
+            return new FirewallExceptionV3(subj, pol);
+        }
+
+        private void mnuUnblockPort_Click(object? sender, EventArgs e)
+        {
+            if ((list.SelectedItems.Count != 1) || !Controller.EnsureUnlockedServer())
+                return;
+
+            var ex = BuildPortExceptionForRow(list.SelectedItems[0]);
+            if (ex == null)
+                return;
+
+            Controller.AddExceptions(new List<FirewallExceptionV3> { ex }, true);
+        }
+
         private void mnuUnblock_Click(object sender, EventArgs e)
         {
             if (!Controller.EnsureUnlockedServer())
                 return;
+
+            // For svchost.exe or System without a single resolved service on a specific row,
+            // auto-fill ONLY the clicked port & inferred service instead of opening * on all svchost.exe processes.
+            if (list.SelectedItems.Count == 1)
+            {
+                var singleLi = list.SelectedItems[0];
+                var singlePi = (ProcessInfo)singleLi.Tag;
+                string exeName = string.IsNullOrEmpty(singlePi.Path) ? string.Empty : System.IO.Path.GetFileName(singlePi.Path);
+                bool isSharedHost = (singlePi.Services.Count != 1)
+                    && (string.Equals(exeName, "svchost.exe", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(singlePi.Path, "System", StringComparison.OrdinalIgnoreCase));
+                if (isSharedHost)
+                {
+                    var smartEx = BuildPortExceptionForRow(singleLi);
+                    if (smartEx != null)
+                    {
+                        Controller.AddExceptions(new List<FirewallExceptionV3> { smartEx }, true);
+                        return;
+                    }
+                }
+            }
 
             var selection = new List<ProcessInfo>();
             foreach (ListViewItem li in list.SelectedItems)

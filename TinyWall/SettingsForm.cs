@@ -44,6 +44,7 @@ namespace pylorak.TinyWall
         private UwpPackageList AppPackageList = new();
 
         private readonly CheckBox chkNotifyBlockedApp;
+        private readonly CheckBox chkNotifyBlockedInbound;
         private readonly CheckBox chkEnableHashGuard;
 
         internal SettingsForm(ServerConfiguration service, ControllerSettings controller)
@@ -102,6 +103,51 @@ namespace pylorak.TinyWall
             listApplications.AllowDrop = true;
             listApplications.DragEnter += ListApplications_DragEnter;
             listApplications.DragDrop += ListApplications_DragDrop;
+            listApplications.Height -= 18;
+
+            bool isDarkLegend = (this.DarkMode != null) && this.DarkMode.IsDarkMode;
+            Color legendBlockedColor = isDarkLegend ? Color.IndianRed : Color.LightPink;
+            Color legendWhitelistColor = listApplications.BackColor;
+            Color legendDeletedColor = isDarkLegend ? Color.Black : Color.LightGray;
+
+            var pnlAppLegend = new FlowLayoutPanel
+            {
+                Location = new Point(listApplications.Left, listApplications.Bottom + 4),
+                Size = new Size(listApplications.Width, 20),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                WrapContents = false,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+
+            void AddLegendItem(Color swatchColor, string text)
+            {
+                var box = new Panel
+                {
+                    Size = new Size(12, 12),
+                    Margin = new Padding(0, 3, 4, 0)
+                };
+                box.Paint += (_, pe) =>
+                {
+                    using var brush = new SolidBrush(swatchColor);
+                    using var pen = new Pen(isDarkLegend ? Color.Gray : Color.DimGray);
+                    pe.Graphics.FillRectangle(brush, 0, 0, box.Width - 1, box.Height - 1);
+                    pe.Graphics.DrawRectangle(pen, 0, 0, box.Width - 1, box.Height - 1);
+                };
+                var lbl = new Label
+                {
+                    Text = text,
+                    AutoSize = true,
+                    Margin = new Padding(0, 1, 14, 0)
+                };
+                pnlAppLegend.Controls.Add(box);
+                pnlAppLegend.Controls.Add(lbl);
+            }
+
+            AddLegendItem(legendBlockedColor, Utils.T("Red: Blocked (In & Out)", "Màu đỏ: Bị chặn (Vào & Ra)"));
+            AddLegendItem(legendWhitelistColor, Utils.T("No color: Whitelist", "Không màu: Whitelist"));
+            AddLegendItem(legendDeletedColor, Utils.T("Gray/Black: Missing file", "Xám/Đen: Tệp không tồn tại"));
+            tabPage3.Controls.Add(pnlAppLegend);
 
             TmpConfig = new ConfigContainer(service, controller);
             TmpConfig.Service.Normalize();
@@ -139,10 +185,19 @@ namespace pylorak.TinyWall
             };
             tabPage1.Controls.Add(chkNotifyBlockedApp);
 
+            chkNotifyBlockedInbound = new CheckBox
+            {
+                Text = Utils.T("Notify on blocked inbound connections (In)", "Thông báo khi bị chặn chiều Vào (Inbound)"),
+                Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 118),
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            tabPage1.Controls.Add(chkNotifyBlockedInbound);
+
             chkEnableHashGuard = new CheckBox
             {
                 Text = Utils.T("Executable Hash Guard (Block In & Out on change)", "Hash Guard (Chặn Vào & Ra nếu tệp thực thi đổi)"),
-                Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 118),
+                Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 144),
                 AutoSize = true,
                 UseVisualStyleBackColor = true
             };
@@ -238,6 +293,7 @@ namespace pylorak.TinyWall
 
                 // Fill Machine Settings tab
                 chkNotifyBlockedApp.Checked = TmpConfig.Controller.NotifyOnBlockedApp;
+                chkNotifyBlockedInbound.Checked = TmpConfig.Controller.NotifyOnBlockedInbound;
                 chkDisplayOffBlock.Checked = TmpConfig.Service.ActiveProfile.DisplayOffBlock;
                 chkLockHostsFile.Checked = TmpConfig.Service.LockHostsFile;
                 chkHostsBlocklist.Checked = TmpConfig.Service.Blocklists.EnableHostsBlocklist;
@@ -381,7 +437,9 @@ namespace pylorak.TinyWall
             }
             li.SubItems.Add(ex.CreationDate.ToString("yyyy/MM/dd HH:mm"));
 
-            if (ex.Policy.PolicyType == PolicyType.HardBlock)
+            bool isBlockedRule = (ex.Policy.PolicyType == PolicyType.HardBlock)
+                || (ex.Policy is RuleListPolicy rp && rp.Rules.Count > 0 && rp.Rules.TrueForAll(r => r.Action == RuleAction.Block));
+            if (isBlockedRule)
             {
                 li.BackColor = blockedRowBackColor;
             }
@@ -453,6 +511,7 @@ namespace pylorak.TinyWall
             }
 
             TmpConfig.Controller.NotifyOnBlockedApp = chkNotifyBlockedApp.Checked;
+            TmpConfig.Controller.NotifyOnBlockedInbound = chkNotifyBlockedInbound.Checked;
             TmpConfig.Controller.AskForExceptionDetails = chkAskForExceptionDetails.Checked;
             TmpConfig.Controller.EnableGlobalHotkeys = chkEnableHotkeys.Checked;
             TmpConfig.Service.AutoUpdateCheck = chkAutoUpdateCheck.Checked;

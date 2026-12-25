@@ -7,7 +7,9 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -41,12 +43,15 @@ namespace pylorak.TinyWall
         private readonly ToolStripMenuItem mnuModeWindowsFirewall;
         private readonly ToolStripMenuItem mnuModeLanOnly;
         private readonly ToolStripMenuItem mnuLanManager;
+        private readonly ToolStripMenuItem mnuBlockedManager;
         private readonly ToolStripMenuItem mnuProfiles;
         private readonly ToolStripMenuItem mnuStatistics;
         private readonly ToolStripMenuItem mnuEditBlocklists;
         private readonly ToolStripMenuItem mnuNotifyBlocked;
+        private readonly ToolStripMenuItem mnuNotifyBlockedInbound;
         private readonly System.Windows.Forms.Timer BlockMonitorTimer;
         private readonly HashSet<string> MutedBlockedApps = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DateTime> RecentPopupCooldowns = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> HandledHashAlerts = new(StringComparer.OrdinalIgnoreCase);
         private DateTime LastBlockedNotifyWatermark = DateTime.Now;
         private bool BlockPromptActive;
@@ -119,9 +124,13 @@ namespace pylorak.TinyWall
             int lanIdx = TrayMenu.Items.IndexOf(mnuAllowLocalSubnet);
             TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 1) : 8, mnuLanManager);
 
+            mnuBlockedManager = new ToolStripMenuItem(Utils.T("Rules && Block Manager...", "Quản lý Quy tắc && Chặn..."), Resources.Icons.shield_red_small.ToBitmap());
+            mnuBlockedManager.Click += (_, _) => ShowBlockedManager();
+            TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 2) : 9, mnuBlockedManager);
+
             mnuProfiles = new ToolStripMenuItem(Utils.T("Network Profiles...", "Hồ sơ mạng..."), Resources.Icons.connections);
             mnuProfiles.Click += (_, _) => ShowProfilesManager();
-            TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 2) : 9, mnuProfiles);
+            TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 3) : 10, mnuProfiles);
 
             mnuEditBlocklists = new ToolStripMenuItem(Utils.T("Edit Blocklists...", "Soạn thảo Blocklists..."), Resources.Icons.manage);
             mnuEditBlocklists.Click += mnuEditBlocklists_Click;
@@ -131,6 +140,10 @@ namespace pylorak.TinyWall
             mnuNotifyBlocked = new ToolStripMenuItem(Utils.T("Notify on Blocked Outbound App (Out)", "Thông báo khi app bị chặn chiều Ra (Outbound)"));
             mnuNotifyBlocked.Click += mnuNotifyBlocked_Click;
             TrayMenu.Items.Insert((blIdx >= 0) ? (blIdx + 2) : 12, mnuNotifyBlocked);
+
+            mnuNotifyBlockedInbound = new ToolStripMenuItem(Utils.T("Notify on Blocked Inbound (In)", "Thông báo khi bị chặn chiều Vào (Inbound)"));
+            mnuNotifyBlockedInbound.Click += mnuNotifyBlockedInbound_Click;
+            TrayMenu.Items.Insert((blIdx >= 0) ? (blIdx + 3) : 13, mnuNotifyBlockedInbound);
 
             Utils.SetRightToLeft(TrayMenu);
             MouseInterceptor.MouseLButtonDown += new MouseInterceptor.MouseHookLButtonDown(MouseInterceptor_MouseLButtonDown);
@@ -390,6 +403,7 @@ namespace pylorak.TinyWall
             mnuAllowLocalSubnet.Checked = ActiveConfig.Service.ActiveProfile.AllowLocalSubnet;
             mnuEnableHostsBlocklist.Checked = ActiveConfig.Service.Blocklists.EnableBlocklists;
             mnuNotifyBlocked.Checked = ActiveConfig.Controller.NotifyOnBlockedApp;
+            mnuNotifyBlockedInbound.Checked = ActiveConfig.Controller.NotifyOnBlockedInbound;
             UpdateBlockMonitorTimer();
         }
 
@@ -1071,7 +1085,7 @@ namespace pylorak.TinyWall
 
         private void UpdateBlockMonitorTimer()
         {
-            bool shouldRun = ActiveConfig.Controller.NotifyOnBlockedApp
+            bool shouldRun = (ActiveConfig.Controller.NotifyOnBlockedApp || ActiveConfig.Controller.NotifyOnBlockedInbound)
                 && ((FirewallState.Mode == FirewallMode.Normal) || (FirewallState.Mode == FirewallMode.AllowOutgoing));
             if (BlockMonitorTimer.Enabled != shouldRun)
             {
@@ -1089,9 +1103,105 @@ namespace pylorak.TinyWall
             UpdateBlockMonitorTimer();
         }
 
+        private void mnuNotifyBlockedInbound_Click(object? sender, EventArgs e)
+        {
+            ActiveConfig.Controller.NotifyOnBlockedInbound = !ActiveConfig.Controller.NotifyOnBlockedInbound;
+            ActiveConfig.Controller.Save();
+            mnuNotifyBlockedInbound.Checked = ActiveConfig.Controller.NotifyOnBlockedInbound;
+            UpdateBlockMonitorTimer();
+        }
+
+        private static string ExtractNormalizedRemoteIp(byte[]? ipBytes)
+        {
+            if (ipBytes == null)
+                return string.Empty;
+            var addr = new IPAddress(ipBytes);
+            if (addr.IsIPv4MappedToIPv6)
+                addr = addr.MapToIPv4();
+            if (IPAddress.IsLoopback(addr) || addr.Equals(IPAddress.Any) || addr.Equals(IPAddress.IPv6Any))
+                return string.Empty;
+            return addr.ToString();
+        }
+
+        private static bool ListContainsToken(string? list, string token)
+        {
+            if (string.IsNullOrWhiteSpace(list) || string.IsNullOrWhiteSpace(token))
+                return false;
+            foreach (string part in list!.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (string.Equals(part.Trim(), token, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool ShouldSuppressPopupByExistingRule(FirewallLogEntry entry, string remoteIpStr, int targetPort)
+        {
+            var profile = ActiveConfig.Service.ActiveProfile;
+            string portStr = (targetPort > 0) ? targetPort.ToString(CultureInfo.InvariantCulture) : string.Empty;
+
+            if (!string.IsNullOrEmpty(entry.AppPath) && !string.Equals(entry.AppPath, "System", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var ex in profile.AppExceptions)
+                {
+                    if (ex.Subject is not ExecutableSubject es || !string.Equals(es.ExecutablePath, entry.AppPath, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (ex.Policy.PolicyType == PolicyType.HardBlock || ex.Policy.PolicyType == PolicyType.Unrestricted)
+                        return true;
+
+                    if (ex.Policy is TcpUdpPolicy tp)
+                    {
+                        if ((entry.Direction == RuleDirection.Out) && ((tp.AllowedRemoteTcpConnectPorts == "*") || (tp.AllowedRemoteUdpConnectPorts == "*")))
+                            return true;
+                        if ((entry.Direction == RuleDirection.In) && ((tp.AllowedLocalTcpListenerPorts == "*") || (tp.AllowedLocalUdpListenerPorts == "*")))
+                            return true;
+                    }
+                    else if (ex.Policy is RuleListPolicy rp)
+                    {
+                        foreach (var r in rp.Rules)
+                        {
+                            if ((r.Direction != RuleDirection.InOut) && (r.Direction != entry.Direction))
+                                continue;
+                            bool ipMatch = string.IsNullOrEmpty(r.RemoteAddresses) || (!string.IsNullOrEmpty(remoteIpStr) && ListContainsToken(r.RemoteAddresses, remoteIpStr));
+                            string? rPorts = (entry.Direction == RuleDirection.In) ? r.LocalPorts : r.RemotePorts;
+                            bool portMatch = string.IsNullOrEmpty(rPorts) || (!string.IsNullOrEmpty(portStr) && ListContainsToken(rPorts, portStr));
+                            if (ipMatch && portMatch)
+                                return true;
+                        }
+                    }
+                }
+            }
+
+            foreach (var lr in profile.LanRules)
+            {
+                if (!lr.Enabled)
+                    continue;
+                LanRuleAction act = (entry.Direction == RuleDirection.In) ? lr.InboundAction : lr.OutboundAction;
+                if (act == LanRuleAction.Default)
+                    continue;
+                bool addrMatch = string.Equals(lr.Address, "*", StringComparison.Ordinal)
+                    || (!string.IsNullOrEmpty(remoteIpStr) && ListContainsToken(lr.Address, remoteIpStr));
+                string lrPorts = (entry.Direction == RuleDirection.In) ? lr.InboundPorts : lr.OutboundPorts;
+                bool portMatch = string.IsNullOrWhiteSpace(lrPorts) || (!string.IsNullOrEmpty(portStr) && ListContainsToken(lrPorts, portStr));
+                if (addrMatch && portMatch)
+                    return true;
+            }
+
+            if (ActiveConfig.Service.Blocklists.EnableBlocklists)
+            {
+                if (!string.IsNullOrEmpty(remoteIpStr) && ListContainsToken(ActiveConfig.Service.Blocklists.CustomBlockedIps, remoteIpStr))
+                    return true;
+                if (!string.IsNullOrEmpty(portStr) && ListContainsToken(ActiveConfig.Service.Blocklists.CustomBlockedPorts, portStr))
+                    return true;
+            }
+
+            return false;
+        }
+
         private void BlockMonitorTimer_Tick(object? sender, EventArgs e)
         {
-            if (BlockPromptActive || !ActiveConfig.Controller.NotifyOnBlockedApp || ActiveForms.Count > 0)
+            if (BlockPromptActive || (!ActiveConfig.Controller.NotifyOnBlockedApp && !ActiveConfig.Controller.NotifyOnBlockedInbound) || ActiveForms.Count > 0)
                 return;
 
             try
@@ -1101,26 +1211,42 @@ namespace pylorak.TinyWall
 
                 FirewallLogEntry? candidate = null;
                 DateTime newestTs = LastBlockedNotifyWatermark;
+                DateTime now = DateTime.Now;
                 foreach (var entry in entries)
                 {
                     if (entry.Timestamp > newestTs)
                         newestTs = entry.Timestamp;
 
-                    if ((entry.Event != FirewallLogEvent.ClassifyDrop)
-                        || (entry.Direction != RuleDirection.Out)
-                        || (entry.Timestamp <= LastBlockedNotifyWatermark)
-                        || string.IsNullOrEmpty(entry.AppPath)
-                        || string.Equals(entry.AppPath, "System", StringComparison.OrdinalIgnoreCase))
+                    if ((entry.Event != FirewallLogEvent.ClassifyDrop) || (entry.Timestamp <= LastBlockedNotifyWatermark))
+                        continue;
+
+                    if (entry.Direction == RuleDirection.Out)
+                    {
+                        if (!ActiveConfig.Controller.NotifyOnBlockedApp)
+                            continue;
+                        if (string.IsNullOrEmpty(entry.AppPath) || string.Equals(entry.AppPath, "System", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                    }
+                    else if (entry.Direction == RuleDirection.In)
+                    {
+                        if (!ActiveConfig.Controller.NotifyOnBlockedInbound)
+                            continue;
+                    }
+                    else
                     {
                         continue;
                     }
 
-                    if (MutedBlockedApps.Contains(entry.AppPath!))
+                    if (!string.IsNullOrEmpty(entry.AppPath) && MutedBlockedApps.Contains(entry.AppPath!))
                         continue;
 
-                    bool hasExistingRule = ActiveConfig.Service.ActiveProfile.AppExceptions.Any(ex =>
-                        ex.Subject is ExecutableSubject es && string.Equals(es.ExecutablePath, entry.AppPath, StringComparison.OrdinalIgnoreCase));
-                    if (hasExistingRule)
+                    string remoteIpStr = ExtractNormalizedRemoteIp(entry.RemoteIp);
+                    int targetPort = (entry.Direction == RuleDirection.In) ? entry.LocalPort : entry.RemotePort;
+                    string sig = $"{entry.AppPath}|{entry.Direction}|{remoteIpStr}|{targetPort}";
+                    if (RecentPopupCooldowns.TryGetValue(sig, out DateTime lastShown) && ((now - lastShown) < TimeSpan.FromSeconds(60)))
+                        continue;
+
+                    if (ShouldSuppressPopupByExistingRule(entry, remoteIpStr, targetPort))
                         continue;
 
                     candidate = entry;
@@ -1130,12 +1256,19 @@ namespace pylorak.TinyWall
                 if (candidate == null)
                     return;
 
+                string candIp = ExtractNormalizedRemoteIp(candidate.RemoteIp);
+                int candPort = (candidate.Direction == RuleDirection.In) ? candidate.LocalPort : candidate.RemotePort;
+                string candSig = $"{candidate.AppPath}|{candidate.Direction}|{candIp}|{candPort}";
+                RecentPopupCooldowns[candSig] = DateTime.Now;
+                if (RecentPopupCooldowns.Count > 256)
+                    RecentPopupCooldowns.Clear();
+
                 BlockPromptActive = true;
                 try
                 {
                     using var dlg = new BlockNotifyForm(candidate);
                     dlg.ShowDialog();
-                    ApplyBlockPromptDecision(candidate, dlg.Decision);
+                    ApplyBlockPromptDecision(candidate, dlg.Decision, dlg.CustomRuleIsAllow, dlg.SelectedScope, dlg.SelectedDirection);
                 }
                 finally
                 {
@@ -1145,34 +1278,198 @@ namespace pylorak.TinyWall
             catch { }
         }
 
-        private void ApplyBlockPromptDecision(FirewallLogEntry entry, BlockPromptDecision decision)
+        private void AddOrUpdateLanIpRule(string address, Protocol proto, bool applyIn, bool applyOut, LanRuleAction action, string portStr, string note)
         {
-            if ((decision == BlockPromptDecision.Dismiss) || string.IsNullOrEmpty(entry.AppPath))
+            if (string.IsNullOrWhiteSpace(address) || (!applyIn && !applyOut))
+                return;
+
+            LoadSettingsFromServer();
+            var confCopy = Utils.DeepClone(ActiveConfig.Service);
+
+            bool exists = confCopy.ActiveProfile.LanRules.Exists(r =>
+                r.Enabled
+                && string.Equals(r.Address, address, StringComparison.OrdinalIgnoreCase)
+                && (r.Protocol == proto)
+                && (!applyIn || ((r.InboundAction == action) && string.Equals(r.InboundPorts ?? string.Empty, portStr ?? string.Empty, StringComparison.Ordinal)))
+                && (!applyOut || ((r.OutboundAction == action) && string.Equals(r.OutboundPorts ?? string.Empty, portStr ?? string.Empty, StringComparison.Ordinal))));
+
+            if (exists)
+                return;
+
+            var rule = new LanIpRule(address)
+            {
+                Enabled = true,
+                Protocol = proto,
+                InboundAction = applyIn ? action : LanRuleAction.Default,
+                InboundPorts = applyIn ? (portStr ?? string.Empty) : string.Empty,
+                OutboundAction = applyOut ? action : LanRuleAction.Default,
+                OutboundPorts = applyOut ? (portStr ?? string.Empty) : string.Empty,
+                Note = note
+            };
+            confCopy.ActiveProfile.LanRules.Add(rule);
+            ApplyFirewallSettings(confCopy);
+        }
+
+        private void AddAppRuleListEntries(ExecutableSubject subj, RuleAction action, RuleDirection dir, Protocol proto, string? remoteIp, string? portStr, string namePrefix)
+        {
+            var rpol = new RuleListPolicy();
+            if ((dir == RuleDirection.InOut) && !string.IsNullOrEmpty(portStr))
+            {
+                var rIn = new RuleDef(Guid.NewGuid(), FilterGroup.User, $"{namePrefix} (In)", subj, action, RuleDirection.In, proto, 0)
+                {
+                    LocalPorts = portStr,
+                    RemoteAddresses = string.IsNullOrEmpty(remoteIp) ? null : remoteIp
+                };
+                var rOut = new RuleDef(Guid.NewGuid(), FilterGroup.User, $"{namePrefix} (Out)", subj, action, RuleDirection.Out, proto, 0)
+                {
+                    RemotePorts = portStr,
+                    RemoteAddresses = string.IsNullOrEmpty(remoteIp) ? null : remoteIp
+                };
+                rpol.Rules.Add(rIn);
+                rpol.Rules.Add(rOut);
+            }
+            else
+            {
+                var rule = new RuleDef(Guid.NewGuid(), FilterGroup.User, namePrefix, subj, action, dir, proto, 0)
+                {
+                    RemoteAddresses = string.IsNullOrEmpty(remoteIp) ? null : remoteIp
+                };
+                if (!string.IsNullOrEmpty(portStr))
+                {
+                    if (dir == RuleDirection.In)
+                        rule.LocalPorts = portStr;
+                    else
+                        rule.RemotePorts = portStr;
+                }
+                rpol.Rules.Add(rule);
+            }
+
+            AddExceptions(new List<FirewallExceptionV3> { new FirewallExceptionV3(subj, rpol) }, false);
+        }
+
+        private void AllowAppTcpUdpDirection(ExecutableSubject subj, bool allowIn, bool allowOut)
+        {
+            var pol = new TcpUdpPolicy(false);
+            if (allowIn)
+            {
+                pol.AllowedLocalTcpListenerPorts = "*";
+                pol.AllowedLocalUdpListenerPorts = "*";
+            }
+            if (allowOut)
+            {
+                pol.AllowedRemoteTcpConnectPorts = "*";
+                pol.AllowedRemoteUdpConnectPorts = "*";
+            }
+            AddExceptions(new List<FirewallExceptionV3> { new FirewallExceptionV3(subj, pol) }, false);
+        }
+
+        private void ApplyBlockPromptDecision(FirewallLogEntry entry, BlockPromptDecision decision, bool isAllow, PopupRuleScope scope, RuleDirection selectedDir)
+        {
+            if (decision == BlockPromptDecision.Dismiss)
                 return;
 
             if (decision == BlockPromptDecision.IgnoreApp)
             {
-                MutedBlockedApps.Add(entry.AppPath!);
+                if (!string.IsNullOrEmpty(entry.AppPath))
+                    MutedBlockedApps.Add(entry.AppPath!);
                 return;
             }
 
             if (!EnsureUnlockedServer())
                 return;
 
-            var subj = new ExecutableSubject(entry.AppPath!);
-            if (decision == BlockPromptDecision.AllowPermanent)
+            string remoteIpStr = ExtractNormalizedRemoteIp(entry.RemoteIp);
+            RuleDirection connDir = (entry.Direction == RuleDirection.In) ? RuleDirection.In : RuleDirection.Out;
+            int targetPort = (connDir == RuleDirection.In) ? entry.LocalPort : entry.RemotePort;
+            string portStr = (targetPort > 0) ? targetPort.ToString(CultureInfo.InvariantCulture) : string.Empty;
+            Protocol proto = ((entry.Protocol == Protocol.TCP) || (entry.Protocol == Protocol.UDP)) ? entry.Protocol : Protocol.TcpUdp;
+            bool hasValidApp = !string.IsNullOrEmpty(entry.AppPath) && !string.Equals(entry.AppPath, "System", StringComparison.OrdinalIgnoreCase);
+            ExecutableSubject? subj = hasValidApp ? new ExecutableSubject(entry.AppPath!) : null;
+            string appTag = hasValidApp ? Path.GetFileName(entry.AppPath!) : "System";
+
+            if (decision == BlockPromptDecision.AllowAll)
             {
-                AddExceptions(GlobalInstances.AppDatabase.GetExceptionsForApp(subj, false, out _), false);
+                if (subj != null)
+                    AddExceptions(GlobalInstances.AppDatabase.GetExceptionsForApp(subj, false, out _), false);
+                return;
             }
-            else if (decision == BlockPromptDecision.Allow5Minutes)
+
+            if (decision == BlockPromptDecision.Allow5Minutes)
             {
-                var ex = new FirewallExceptionV3(subj, new TcpUdpPolicy(true)) { Timer = AppExceptionTimer.For_5_Minutes };
-                AddExceptions(new List<FirewallExceptionV3> { ex }, false);
+                if (subj != null)
+                {
+                    var ex5 = new FirewallExceptionV3(subj, new TcpUdpPolicy(true)) { Timer = AppExceptionTimer.For_5_Minutes };
+                    AddExceptions(new List<FirewallExceptionV3> { ex5 }, false);
+                }
+                return;
             }
-            else if (decision == BlockPromptDecision.HardBlock)
+
+            if (decision == BlockPromptDecision.HardBlock)
             {
-                var ex = new FirewallExceptionV3(subj, HardBlockPolicy.Instance);
-                AddExceptions(new List<FirewallExceptionV3> { ex }, false);
+                if (subj != null)
+                    AddExceptions(new List<FirewallExceptionV3> { new FirewallExceptionV3(subj, HardBlockPolicy.Instance) }, false);
+                return;
+            }
+
+            if (decision != BlockPromptDecision.ApplyCustomRule)
+                return;
+
+            RuleAction ruleAction = isAllow ? RuleAction.Allow : RuleAction.Block;
+            LanRuleAction lanAction = isAllow ? LanRuleAction.Allow : LanRuleAction.Block;
+            string actTag = isAllow ? "Allow" : "Block";
+            bool applyIn = (selectedDir == RuleDirection.In) || (selectedDir == RuleDirection.InOut);
+            bool applyOut = (selectedDir == RuleDirection.Out) || (selectedDir == RuleDirection.InOut);
+
+            switch (scope)
+            {
+                case PopupRuleScope.App:
+                    if (subj == null)
+                        return;
+                    if (isAllow)
+                    {
+                        if (selectedDir == RuleDirection.InOut)
+                            AddExceptions(GlobalInstances.AppDatabase.GetExceptionsForApp(subj, false, out _), false);
+                        else
+                            AllowAppTcpUdpDirection(subj, allowIn: applyIn, allowOut: applyOut);
+                    }
+                    else
+                    {
+                        if (selectedDir == RuleDirection.InOut)
+                            AddExceptions(new List<FirewallExceptionV3> { new FirewallExceptionV3(subj, HardBlockPolicy.Instance) }, false);
+                        else
+                            AddAppRuleListEntries(subj, RuleAction.Block, selectedDir, Protocol.Any, null, null, $"Popup Block App ({selectedDir})");
+                    }
+                    break;
+
+                case PopupRuleScope.Ip:
+                    if (!string.IsNullOrEmpty(remoteIpStr))
+                        AddOrUpdateLanIpRule(remoteIpStr, Protocol.Any, applyIn, applyOut, lanAction, string.Empty, $"Popup {actTag} IP ({selectedDir}, {appTag})");
+                    break;
+
+                case PopupRuleScope.Port:
+                    if (!string.IsNullOrEmpty(portStr))
+                        AddOrUpdateLanIpRule("*", proto, applyIn, applyOut, lanAction, portStr, $"Popup {actTag} Port {portStr} ({selectedDir})");
+                    break;
+
+                case PopupRuleScope.AppAndIp:
+                    if ((subj != null) && !string.IsNullOrEmpty(remoteIpStr))
+                        AddAppRuleListEntries(subj, ruleAction, selectedDir, Protocol.Any, remoteIpStr, null, $"Popup {actTag} App+IP {remoteIpStr}");
+                    break;
+
+                case PopupRuleScope.AppAndPort:
+                    if ((subj != null) && !string.IsNullOrEmpty(portStr))
+                        AddAppRuleListEntries(subj, ruleAction, selectedDir, proto, null, portStr, $"Popup {actTag} App+Port :{portStr}");
+                    break;
+
+                case PopupRuleScope.IpAndPort:
+                    if (!string.IsNullOrEmpty(remoteIpStr) && !string.IsNullOrEmpty(portStr))
+                        AddOrUpdateLanIpRule(remoteIpStr, proto, applyIn, applyOut, lanAction, portStr, $"Popup {actTag} IP+Port ({appTag})");
+                    break;
+
+                case PopupRuleScope.AppAndIpAndPort:
+                    if ((subj != null) && !string.IsNullOrEmpty(remoteIpStr) && !string.IsNullOrEmpty(portStr))
+                        AddAppRuleListEntries(subj, ruleAction, selectedDir, proto, remoteIpStr, portStr, $"Popup {actTag} App+IP+Port {remoteIpStr}:{portStr}");
+                    break;
             }
         }
 
@@ -1263,6 +1560,26 @@ namespace pylorak.TinyWall
             finally
             {
                 ActiveForms.Remove(sf);
+            }
+        }
+
+        internal FirewallMode GetCurrentMode() => FirewallState.Mode;
+
+        internal void ShowBlockedManager(int initialTabIndex = 0)
+        {
+            if (FlashIfOpen(typeof(BlockedManagerForm)))
+                return;
+
+            using var bm = new BlockedManagerForm(this, initialTabIndex);
+            try
+            {
+                ActiveForms.Add(bm);
+                bm.ShowDialog();
+            }
+            finally
+            {
+                ActiveForms.Remove(bm);
+                UpdateDisplay();
             }
         }
 

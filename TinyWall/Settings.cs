@@ -54,6 +54,8 @@ namespace pylorak.TinyWall
         public Dictionary<string, string> ConnFormNotes = new();
         [DataMember(EmitDefaultValue = false)]
         public bool NotifyOnBlockedApp = false;
+        [DataMember(EmitDefaultValue = false)]
+        public bool NotifyOnBlockedInbound = false;
 
         // History window
         [DataMember(EmitDefaultValue = false)]
