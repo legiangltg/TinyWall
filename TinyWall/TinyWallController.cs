@@ -33,7 +33,7 @@ namespace pylorak.TinyWall
         private EventHandler<AnyEventArgs>? BalloonClickedCallback;
         private object? BalloonClickedCallbackArgument;
         [AllowNull]
-        private SynchronizationContext SyncCtx;
+        internal SynchronizationContext SyncCtx;
 
         private Hotkey? HotKeyWhitelistExecutable;
         private Hotkey? HotKeyWhitelistProcess;
@@ -49,6 +49,10 @@ namespace pylorak.TinyWall
         private readonly ToolStripMenuItem mnuEditBlocklists;
         private readonly ToolStripMenuItem mnuNotifyBlocked;
         private readonly ToolStripMenuItem mnuNotifyBlockedInbound;
+        private readonly ToolStripMenuItem mnuSnooze;
+        private readonly ToolStripMenuItem mnuSnoozeCancel;
+        private readonly System.Windows.Forms.Timer SnoozeTimer;
+        private DateTime? SnoozeUntilUtc;
         private readonly System.Windows.Forms.Timer BlockMonitorTimer;
         private readonly HashSet<string> MutedBlockedApps = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTime> RecentPopupCooldowns = new(StringComparer.OrdinalIgnoreCase);
@@ -119,6 +123,21 @@ namespace pylorak.TinyWall
             int disabledModeIdx = mnuMode.DropDownItems.IndexOf(mnuModeDisabled);
             mnuMode.DropDownItems.Insert((disabledModeIdx >= 0) ? (disabledModeIdx + 1) : mnuMode.DropDownItems.Count, mnuModeWindowsFirewall);
 
+            mnuSnooze = new ToolStripMenuItem(Utils.T("Snooze Firewall (Auto-Restore)...", "Tạm tắt có hẹn giờ (Tự bật lại)..."), Resources.Icons.shield_grey_small.ToBitmap());
+            mnuSnooze.DropDownItems.Add(Utils.T("Restore Windows Firewall — 5 mins", "Tạm dùng Windows Firewall — 5 phút"), null, (_, _) => StartSnooze(FirewallMode.WindowsFirewall, 5));
+            mnuSnooze.DropDownItems.Add(Utils.T("Restore Windows Firewall — 15 mins", "Tạm dùng Windows Firewall — 15 phút"), null, (_, _) => StartSnooze(FirewallMode.WindowsFirewall, 15));
+            mnuSnooze.DropDownItems.Add(Utils.T("Restore Windows Firewall — 30 mins", "Tạm dùng Windows Firewall — 30 phút"), null, (_, _) => StartSnooze(FirewallMode.WindowsFirewall, 30));
+            mnuSnooze.DropDownItems.Add(new ToolStripSeparator());
+            mnuSnooze.DropDownItems.Add(Utils.T("Disable Completely — 5 mins", "Tạm tắt hoàn toàn — 5 phút"), null, (_, _) => StartSnooze(FirewallMode.Disabled, 5));
+            mnuSnooze.DropDownItems.Add(Utils.T("Disable Completely — 15 mins", "Tạm tắt hoàn toàn — 15 phút"), null, (_, _) => StartSnooze(FirewallMode.Disabled, 15));
+            mnuSnooze.DropDownItems.Add(Utils.T("Learning Mode — 15 mins (Auto Normal)", "Chế độ Học (Learning) — 15 phút"), null, (_, _) => StartSnooze(FirewallMode.Learning, 15));
+            mnuSnooze.DropDownItems.Add(new ToolStripSeparator());
+            mnuSnoozeCancel = new ToolStripMenuItem(Utils.T("Cancel Snooze & Restore Normal Now", "Hủy hẹn giờ & bật lại Normal ngay"), Resources.Icons.shield_green_small.ToBitmap(), (_, _) => CancelSnoozeAndRestore());
+            mnuSnoozeCancel.Enabled = false;
+            mnuSnooze.DropDownItems.Add(mnuSnoozeCancel);
+            int modeIdx = TrayMenu.Items.IndexOf(mnuMode);
+            TrayMenu.Items.Insert((modeIdx >= 0) ? (modeIdx + 1) : 2, mnuSnooze);
+
             mnuLanManager = new ToolStripMenuItem(Utils.T("LAN Manager...", "Quản lý mạng LAN..."), Resources.Icons.network_drive_small);
             mnuLanManager.Click += mnuLanManager_Click;
             int lanIdx = TrayMenu.Items.IndexOf(mnuAllowLocalSubnet);
@@ -150,6 +169,8 @@ namespace pylorak.TinyWall
             TrafficTimer = new System.Threading.Timer(TrafficTimerTick, null, Timeout.Infinite, Timeout.Infinite);
             UpdateTimer = new System.Threading.Timer(UpdateTimerTick, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(240));
             ServiceTimer = new System.Windows.Forms.Timer(components);
+            SnoozeTimer = new System.Windows.Forms.Timer(components) { Interval = 5000 };
+            SnoozeTimer.Tick += SnoozeTimer_Tick;
             BlockMonitorTimer = new System.Windows.Forms.Timer(components) { Interval = 3000 };
             BlockMonitorTimer.Tick += BlockMonitorTimer_Tick;
 
@@ -224,6 +245,9 @@ namespace pylorak.TinyWall
                         });
                     }
                 }
+
+                if (ActiveConfig.Service.Blocklists.EnableBlocklists && (ActiveConfig.Service.Blocklists.AutoUpdateIntervalHours > 0))
+                    _ = BlocklistSyncHelper.SyncDueSubscriptionsAsync(this, forceAll: false);
             }
             catch { }
         }
@@ -394,8 +418,18 @@ namespace pylorak.TinyWall
                     break;
             }
 
-            Tray.Text = string.Format(CultureInfo.CurrentCulture, "TinyWall\r\n{0}: {1}",
+            string trayText = string.Format(CultureInfo.CurrentCulture, "TinyWall\r\n{0}: {1}",
                 Resources.Messages.Mode, FirewallModeName);
+            if (SnoozeUntilUtc.HasValue)
+            {
+                TimeSpan rem = SnoozeUntilUtc.Value - DateTime.UtcNow;
+                if (rem.TotalSeconds > 0)
+                    trayText += $"\r\n[Snooze: {Math.Max(1, (int)Math.Ceiling(rem.TotalMinutes))}m]";
+            }
+            if (trayText.Length > 63)
+                trayText = trayText.Substring(0, 63);
+            Tray.Text = trayText;
+            mnuSnoozeCancel.Enabled = SnoozeUntilUtc.HasValue;
 
             // Find out if we are locked and if we have a password
             this.Locked = FirewallState.Locked;
@@ -407,8 +441,64 @@ namespace pylorak.TinyWall
             UpdateBlockMonitorTimer();
         }
 
-        private void SetMode(FirewallMode mode)
+        private void StartSnooze(FirewallMode tempMode, int minutes)
         {
+            if (!EnsureUnlockedServer())
+                return;
+
+            SetMode(tempMode, clearSnooze: false);
+            SnoozeUntilUtc = DateTime.UtcNow.AddMinutes(minutes);
+            SnoozeTimer.Start();
+            UpdateDisplay();
+            ShowBalloonTip(
+                Utils.T($"Temporary mode active for {minutes} minutes. TinyWall will automatically restore Normal protection afterward.",
+                        $"Đã chuyển sang chế độ tạm thời trong {minutes} phút. TinyWall sẽ tự bật lại bảo vệ Normal khi hết giờ."),
+                ToolTipIcon.Info);
+        }
+
+        private void CancelSnoozeAndRestore()
+        {
+            if (!EnsureUnlockedServer())
+                return;
+
+            SnoozeUntilUtc = null;
+            SnoozeTimer.Stop();
+            SetMode(FirewallMode.Normal);
+            UpdateDisplay();
+        }
+
+        private void SnoozeTimer_Tick(object? sender, EventArgs e)
+        {
+            if (!SnoozeUntilUtc.HasValue)
+            {
+                SnoozeTimer.Stop();
+                return;
+            }
+
+            if (DateTime.UtcNow >= SnoozeUntilUtc.Value)
+            {
+                SnoozeUntilUtc = null;
+                SnoozeTimer.Stop();
+                SetMode(FirewallMode.Normal);
+                UpdateDisplay();
+                ShowBalloonTip(
+                    Utils.T("Snooze timer expired. TinyWall Normal protection has been restored.",
+                            "Hết thời gian tạm tắt (Snooze). TinyWall đã tự khôi phục bảo vệ Normal."),
+                    ToolTipIcon.Info);
+            }
+            else
+            {
+                UpdateDisplay();
+            }
+        }
+
+        private void SetMode(FirewallMode mode, bool clearSnooze = true)
+        {
+            if (clearSnooze && SnoozeUntilUtc.HasValue)
+            {
+                SnoozeUntilUtc = null;
+                SnoozeTimer.Stop();
+            }
             MessageType resp = GlobalInstances.Controller.SwitchFirewallMode(mode);
             string usermsg = mode switch
             {
@@ -681,6 +771,7 @@ namespace pylorak.TinyWall
                 return;
 
             var selection = new List<ProcessInfo>();
+            ProcessSelectAction chosenAction = ProcessSelectAction.Whitelist;
             using (var pf = new ProcessesForm(true))
             {
                 try
@@ -691,13 +782,53 @@ namespace pylorak.TinyWall
                         return;
 
                     selection.AddRange(pf.Selection);
+                    chosenAction = pf.SelectedAction;
                 }
                 finally
                 {
                     ActiveForms.Remove(pf);
                 }
             }
-            WhitelistProcesses(selection);
+
+            if (chosenAction == ProcessSelectAction.HardBlock)
+            {
+                var blockExceptions = new List<FirewallExceptionV3>();
+                foreach (var sel in selection)
+                {
+                    if (string.IsNullOrEmpty(sel.Path))
+                        continue;
+
+                    ExceptionSubject subj = sel.Package.HasValue
+                        ? new AppContainerSubject(sel.Package.Value)
+                        : (sel.Services.Count > 0
+                            ? new ServiceSubject(sel.Path, sel.Services.First())
+                            : new ExecutableSubject(sel.Path));
+
+                    if (!blockExceptions.Any(ex => ex.Subject.Equals(subj)))
+                        blockExceptions.Add(new FirewallExceptionV3(subj, HardBlockPolicy.Instance));
+                }
+                AddExceptions(blockExceptions, false);
+            }
+            else if ((chosenAction == ProcessSelectAction.DetailedRule) && (selection.Count == 1))
+            {
+                var sel = selection[0];
+                if (string.IsNullOrEmpty(sel.Path))
+                    return;
+
+                ExceptionSubject subj = sel.Package.HasValue
+                    ? new AppContainerSubject(sel.Package.Value)
+                    : (sel.Services.Count > 0
+                        ? new ServiceSubject(sel.Path, sel.Services.First())
+                        : new ExecutableSubject(sel.Path));
+
+                using var rf = new RuleListEditorForm(new FirewallExceptionV3(subj, new RuleListPolicy()), preserveSubject: true);
+                if (rf.ShowDialog(null) == DialogResult.OK)
+                    AddExceptions(new List<FirewallExceptionV3> { rf.EditedException }, false);
+            }
+            else
+            {
+                WhitelistProcesses(selection);
+            }
         }
 
         internal TwMessage ApplyFirewallSettings(ServerConfiguration srvConfig, bool showUI = true)
@@ -1144,7 +1275,11 @@ namespace pylorak.TinyWall
             {
                 foreach (var ex in profile.AppExceptions)
                 {
-                    if (ex.Subject is not ExecutableSubject es || !string.Equals(es.ExecutablePath, entry.AppPath, StringComparison.OrdinalIgnoreCase))
+                    if (ex.Disabled)
+                        continue;
+
+                    string? exPath = (ex.Subject as ExecutableSubject)?.ExecutablePath ?? (ex.Subject as ServiceSubject)?.ExecutablePath;
+                    if (string.IsNullOrEmpty(exPath) || !string.Equals(exPath, entry.AppPath, StringComparison.OrdinalIgnoreCase))
                         continue;
 
                     if (ex.Policy.PolicyType == PolicyType.HardBlock || ex.Policy.PolicyType == PolicyType.Unrestricted)
@@ -1159,14 +1294,15 @@ namespace pylorak.TinyWall
                     }
                     else if (ex.Policy is RuleListPolicy rp)
                     {
+                        string localPortStr = (entry.LocalPort > 0) ? entry.LocalPort.ToString(CultureInfo.InvariantCulture) : string.Empty;
                         foreach (var r in rp.Rules)
                         {
                             if ((r.Direction != RuleDirection.InOut) && (r.Direction != entry.Direction))
                                 continue;
                             bool ipMatch = string.IsNullOrEmpty(r.RemoteAddresses) || (!string.IsNullOrEmpty(remoteIpStr) && ListContainsToken(r.RemoteAddresses, remoteIpStr));
-                            string? rPorts = (entry.Direction == RuleDirection.In) ? r.LocalPorts : r.RemotePorts;
-                            bool portMatch = string.IsNullOrEmpty(rPorts) || (!string.IsNullOrEmpty(portStr) && ListContainsToken(rPorts, portStr));
-                            if (ipMatch && portMatch)
+                            bool localMatch = string.IsNullOrEmpty(r.LocalPorts) || (!string.IsNullOrEmpty(localPortStr) && ListContainsToken(r.LocalPorts, localPortStr));
+                            bool remoteMatch = string.IsNullOrEmpty(r.RemotePorts) || (!string.IsNullOrEmpty(portStr) && ListContainsToken(r.RemotePorts, portStr));
+                            if (ipMatch && localMatch && remoteMatch)
                                 return true;
                         }
                     }
@@ -1202,6 +1338,8 @@ namespace pylorak.TinyWall
         private void BlockMonitorTimer_Tick(object? sender, EventArgs e)
         {
             if (BlockPromptActive || (!ActiveConfig.Controller.NotifyOnBlockedApp && !ActiveConfig.Controller.NotifyOnBlockedInbound) || ActiveForms.Count > 0)
+                return;
+            if (ActiveConfig.Controller.SuppressPopupsInFullscreen && Utils.IsUserInFullscreenOrBusy())
                 return;
 
             try
@@ -1268,7 +1406,15 @@ namespace pylorak.TinyWall
                 {
                     using var dlg = new BlockNotifyForm(candidate);
                     dlg.ShowDialog();
-                    ApplyBlockPromptDecision(candidate, dlg.Decision, dlg.CustomRuleIsAllow, dlg.SelectedScope, dlg.SelectedDirection);
+                    ApplyBlockPromptDecision(
+                        candidate,
+                        dlg.Decision,
+                        dlg.CustomRuleIsAllow,
+                        dlg.SelectedScope,
+                        dlg.SelectedDirection,
+                        dlg.SelectedTargetPort,
+                        dlg.SelectedPortIsLocal,
+                        dlg.BuildTargetSubject(candidate.AppPath ?? string.Empty));
                 }
                 finally
                 {
@@ -1310,7 +1456,7 @@ namespace pylorak.TinyWall
             ApplyFirewallSettings(confCopy);
         }
 
-        private void AddAppRuleListEntries(ExecutableSubject subj, RuleAction action, RuleDirection dir, Protocol proto, string? remoteIp, string? portStr, string namePrefix)
+        private void AddAppRuleListEntries(ExceptionSubject subj, RuleAction action, RuleDirection dir, Protocol proto, string? remoteIp, string? portStr, bool forceLocalPort, string namePrefix)
         {
             var rpol = new RuleListPolicy();
             if ((dir == RuleDirection.InOut) && !string.IsNullOrEmpty(portStr))
@@ -1322,9 +1468,10 @@ namespace pylorak.TinyWall
                 };
                 var rOut = new RuleDef(Guid.NewGuid(), FilterGroup.User, $"{namePrefix} (Out)", subj, action, RuleDirection.Out, proto, 0)
                 {
-                    RemotePorts = portStr,
                     RemoteAddresses = string.IsNullOrEmpty(remoteIp) ? null : remoteIp
                 };
+                if (forceLocalPort) rOut.LocalPorts = portStr;
+                else rOut.RemotePorts = portStr;
                 rpol.Rules.Add(rIn);
                 rpol.Rules.Add(rOut);
             }
@@ -1336,7 +1483,7 @@ namespace pylorak.TinyWall
                 };
                 if (!string.IsNullOrEmpty(portStr))
                 {
-                    if (dir == RuleDirection.In)
+                    if (forceLocalPort || (dir == RuleDirection.In))
                         rule.LocalPorts = portStr;
                     else
                         rule.RemotePorts = portStr;
@@ -1347,7 +1494,7 @@ namespace pylorak.TinyWall
             AddExceptions(new List<FirewallExceptionV3> { new FirewallExceptionV3(subj, rpol) }, false);
         }
 
-        private void AllowAppTcpUdpDirection(ExecutableSubject subj, bool allowIn, bool allowOut)
+        private void AllowAppTcpUdpDirection(ExceptionSubject subj, bool allowIn, bool allowOut)
         {
             var pol = new TcpUdpPolicy(false);
             if (allowIn)
@@ -1363,10 +1510,67 @@ namespace pylorak.TinyWall
             AddExceptions(new List<FirewallExceptionV3> { new FirewallExceptionV3(subj, pol) }, false);
         }
 
-        private void ApplyBlockPromptDecision(FirewallLogEntry entry, BlockPromptDecision decision, bool isAllow, PopupRuleScope scope, RuleDirection selectedDir)
+        internal void OpenRuleBuilderForEntry(FirewallLogEntry entry, Form? owner = null, string? explicitServiceName = null)
+        {
+            using var dlg = new BlockNotifyForm(entry, manualMode: true, explicitServiceName: explicitServiceName);
+            dlg.ShowDialog(owner);
+            ApplyBlockPromptDecision(
+                entry,
+                dlg.Decision,
+                dlg.CustomRuleIsAllow,
+                dlg.SelectedScope,
+                dlg.SelectedDirection,
+                dlg.SelectedTargetPort,
+                dlg.SelectedPortIsLocal,
+                dlg.BuildTargetSubject(entry.AppPath ?? string.Empty));
+        }
+
+        internal void AddIpsToCustomBlocklist(IEnumerable<string> ips)
+        {
+            if (!EnsureUnlockedServer())
+                return;
+
+            LoadSettingsFromServer();
+            var confCopy = Utils.DeepClone(ActiveConfig.Service);
+            confCopy.Blocklists.EnableBlocklists = true;
+
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var merged = new List<string>();
+            foreach (var part in (confCopy.Blocklists.CustomBlockedIps ?? string.Empty).Split(new[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string trimmed = part.Trim();
+                if ((trimmed.Length > 0) && existing.Add(trimmed))
+                    merged.Add(trimmed);
+            }
+            foreach (string ip in ips)
+            {
+                string trimmed = (ip ?? string.Empty).Trim();
+                if ((trimmed.Length > 0) && existing.Add(trimmed))
+                    merged.Add(trimmed);
+            }
+
+            confCopy.Blocklists.CustomBlockedIps = string.Join(",", merged);
+            ApplyFirewallSettings(confCopy);
+        }
+
+        private void ApplyBlockPromptDecision(
+            FirewallLogEntry entry,
+            BlockPromptDecision decision,
+            bool isAllow,
+            PopupRuleScope scope,
+            RuleDirection selectedDir,
+            int customPort = 0,
+            bool customPortIsLocal = false,
+            ExceptionSubject? customSubject = null)
         {
             if (decision == BlockPromptDecision.Dismiss)
                 return;
+
+            if (decision == BlockPromptDecision.OpenRulesManager)
+            {
+                ShowBlockedManager();
+                return;
+            }
 
             if (decision == BlockPromptDecision.IgnoreApp)
             {
@@ -1380,12 +1584,15 @@ namespace pylorak.TinyWall
 
             string remoteIpStr = ExtractNormalizedRemoteIp(entry.RemoteIp);
             RuleDirection connDir = (entry.Direction == RuleDirection.In) ? RuleDirection.In : RuleDirection.Out;
-            int targetPort = (connDir == RuleDirection.In) ? entry.LocalPort : entry.RemotePort;
+            int targetPort = (customPort > 0) ? customPort : ((connDir == RuleDirection.In) ? entry.LocalPort : entry.RemotePort);
+            bool portIsLocal = (customPort > 0) ? customPortIsLocal : (connDir == RuleDirection.In);
             string portStr = (targetPort > 0) ? targetPort.ToString(CultureInfo.InvariantCulture) : string.Empty;
             Protocol proto = ((entry.Protocol == Protocol.TCP) || (entry.Protocol == Protocol.UDP)) ? entry.Protocol : Protocol.TcpUdp;
             bool hasValidApp = !string.IsNullOrEmpty(entry.AppPath) && !string.Equals(entry.AppPath, "System", StringComparison.OrdinalIgnoreCase);
-            ExecutableSubject? subj = hasValidApp ? new ExecutableSubject(entry.AppPath!) : null;
-            string appTag = hasValidApp ? Path.GetFileName(entry.AppPath!) : "System";
+            ExceptionSubject? subj = customSubject ?? (hasValidApp ? new ExecutableSubject(entry.AppPath!) : null);
+            string appTag = hasValidApp
+                ? ((subj is ServiceSubject ss) ? $"{Path.GetFileName(entry.AppPath!)}[{ss.ServiceName}]" : Path.GetFileName(entry.AppPath!))
+                : "System";
 
             if (decision == BlockPromptDecision.AllowAll)
             {
@@ -1437,7 +1644,7 @@ namespace pylorak.TinyWall
                         if (selectedDir == RuleDirection.InOut)
                             AddExceptions(new List<FirewallExceptionV3> { new FirewallExceptionV3(subj, HardBlockPolicy.Instance) }, false);
                         else
-                            AddAppRuleListEntries(subj, RuleAction.Block, selectedDir, Protocol.Any, null, null, $"Popup Block App ({selectedDir})");
+                            AddAppRuleListEntries(subj, RuleAction.Block, selectedDir, Protocol.Any, null, null, false, $"Popup Block App ({selectedDir})");
                     }
                     break;
 
@@ -1448,27 +1655,37 @@ namespace pylorak.TinyWall
 
                 case PopupRuleScope.Port:
                     if (!string.IsNullOrEmpty(portStr))
-                        AddOrUpdateLanIpRule("*", proto, applyIn, applyOut, lanAction, portStr, $"Popup {actTag} Port {portStr} ({selectedDir})");
+                    {
+                        if (portIsLocal && applyOut)
+                            AddAppRuleListEntries(GlobalSubject.Instance, ruleAction, selectedDir, proto, null, portStr, true, $"Popup {actTag} LocalPort :{portStr}");
+                        else
+                            AddOrUpdateLanIpRule("*", proto, applyIn, applyOut, lanAction, portStr, $"Popup {actTag} Port {portStr} ({selectedDir})");
+                    }
                     break;
 
                 case PopupRuleScope.AppAndIp:
                     if ((subj != null) && !string.IsNullOrEmpty(remoteIpStr))
-                        AddAppRuleListEntries(subj, ruleAction, selectedDir, Protocol.Any, remoteIpStr, null, $"Popup {actTag} App+IP {remoteIpStr}");
+                        AddAppRuleListEntries(subj, ruleAction, selectedDir, Protocol.Any, remoteIpStr, null, false, $"Popup {actTag} App+IP {remoteIpStr}");
                     break;
 
                 case PopupRuleScope.AppAndPort:
                     if ((subj != null) && !string.IsNullOrEmpty(portStr))
-                        AddAppRuleListEntries(subj, ruleAction, selectedDir, proto, null, portStr, $"Popup {actTag} App+Port :{portStr}");
+                        AddAppRuleListEntries(subj, ruleAction, selectedDir, proto, null, portStr, portIsLocal, $"Popup {actTag} App+Port :{portStr}");
                     break;
 
                 case PopupRuleScope.IpAndPort:
                     if (!string.IsNullOrEmpty(remoteIpStr) && !string.IsNullOrEmpty(portStr))
-                        AddOrUpdateLanIpRule(remoteIpStr, proto, applyIn, applyOut, lanAction, portStr, $"Popup {actTag} IP+Port ({appTag})");
+                    {
+                        if (portIsLocal && applyOut)
+                            AddAppRuleListEntries(GlobalSubject.Instance, ruleAction, selectedDir, proto, remoteIpStr, portStr, true, $"Popup {actTag} IP+LocalPort {remoteIpStr}:{portStr}");
+                        else
+                            AddOrUpdateLanIpRule(remoteIpStr, proto, applyIn, applyOut, lanAction, portStr, $"Popup {actTag} IP+Port ({appTag})");
+                    }
                     break;
 
                 case PopupRuleScope.AppAndIpAndPort:
                     if ((subj != null) && !string.IsNullOrEmpty(remoteIpStr) && !string.IsNullOrEmpty(portStr))
-                        AddAppRuleListEntries(subj, ruleAction, selectedDir, proto, remoteIpStr, portStr, $"Popup {actTag} App+IP+Port {remoteIpStr}:{portStr}");
+                        AddAppRuleListEntries(subj, ruleAction, selectedDir, proto, remoteIpStr, portStr, portIsLocal, $"Popup {actTag} App+IP+Port {remoteIpStr}:{portStr}");
                     break;
             }
         }
@@ -1551,7 +1768,7 @@ namespace pylorak.TinyWall
             if (FlashIfOpen(typeof(StatisticsForm)))
                 return;
 
-            using var sf = new StatisticsForm();
+            using var sf = new StatisticsForm(this);
             try
             {
                 ActiveForms.Add(sf);

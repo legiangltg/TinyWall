@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Runtime.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
@@ -43,6 +43,9 @@ namespace pylorak.TinyWall
 
         [DataMember(EmitDefaultValue = false)]
         public string? WildcardPattern { get; set; }
+
+        [DataMember(EmitDefaultValue = false)]
+        public bool Disabled { get; set; } = false;
 
         public FirewallExceptionV3(ExceptionSubject subject, ExceptionPolicy policy)
         {

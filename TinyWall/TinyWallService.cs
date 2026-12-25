@@ -45,6 +45,7 @@ namespace pylorak.TinyWall
 
         private readonly BlockingCollection<FirewallLogEntry> HistoryBlockQueue = new(4096);
         private readonly Thread HistoryWorkerThread;
+        private readonly PerProcessTrafficMonitor ProcessTraffic = new();
         private readonly object TcpTrackerLock = new();
         private Dictionary<TcpConnKey, TcpConnSnapshot>? PreviousTcpConnections;
 
@@ -1381,6 +1382,7 @@ namespace pylorak.TinyWall
         private void ReapplySettings()
         {
             using var timer = new HierarchicalStopwatch("ReapplySettings()");
+            ConnectionHistoryStore.AutoRetentionDays = ActiveConfig.Service.HistoryRetentionDays;
             HostsFileManager.LockSystemHostsFile = ActiveConfig.Service.LockHostsFile;
             if (ActiveConfig.Service.Blocklists.EnableBlocklists
                 && ActiveConfig.Service.Blocklists.EnableHostsBlocklist)
@@ -1644,7 +1646,10 @@ namespace pylorak.TinyWall
                 case MessageType.DELETE_CONNECTION_HISTORY:
                     {
                         var args = (TwMessageDeleteConnectionHistory)req;
-                        ConnectionHistoryStore.DeleteByIds(new HashSet<Guid>(args.Ids));
+                        if (args.RetainDays > 0)
+                            ConnectionHistoryStore.PruneOlderThanDays(args.RetainDays);
+                        else
+                            ConnectionHistoryStore.DeleteByIds(new HashSet<Guid>(args.Ids));
                         return args.CreateResponse();
                     }
                 case MessageType.CLEAR_CONNECTION_HISTORY:
@@ -1658,6 +1663,12 @@ namespace pylorak.TinyWall
                         var args = (TwMessageGetCustomHosts)req;
                         string content = HostsFileManager.ReadCustomHosts();
                         return args.CreateResponse(content, HostsFileManager.IsCustomHostsInstalled);
+                    }
+                case MessageType.GET_PROCESS_TRAFFIC:
+                    {
+                        var args = (TwMessageGetProcessTraffic)req;
+                        ProcessTraffic.GetSnapshot(out var pidStats, out var appStats);
+                        return args.CreateResponse(pidStats, appStats, ProcessTraffic.IsActive);
                     }
                 case MessageType.SET_CUSTOM_HOSTS:
                     {
@@ -2119,6 +2130,7 @@ namespace pylorak.TinyWall
             TcpMonitorTimer = new Timer(_ => PollClosedTcpConnections(), null, Timeout.Infinite, Timeout.Infinite);
             HistoryWorkerThread = new Thread(HistoryWriterLoop) { Name = "HistoryWriter", IsBackground = true };
             HistoryWorkerThread.Start();
+            ProcessTraffic.Start();
 
             // Discover network configuration
             ReenumerateAdresses();
@@ -2365,6 +2377,9 @@ namespace pylorak.TinyWall
                 {
                     foreach (FirewallExceptionV3 ex in inExceptions)
                     {
+                        if (ex.Disabled)
+                            continue;
+
                         if (ex.Subject is ExecutableSubject exeSubj)
                         {
                             string exePath = exeSubj.ExecutablePath;
@@ -2402,6 +2417,9 @@ namespace pylorak.TinyWall
             bool checkHashGuard = ActiveConfig.Service.EnableExeHashGuard;
             foreach (var ex in inExceptions)
             {
+                if (ex.Disabled)
+                    continue;
+
                 if (checkHashGuard && (ex.Subject is ExecutableSubject exeSubj) && !string.IsNullOrEmpty(exeSubj.ExpectedSha256))
                 {
                     string? actualSha256 = exeSubj.ComputeCurrentSha256();
@@ -2648,6 +2666,7 @@ namespace pylorak.TinyWall
             if (SelfHosted)
                 AppPaths.EmptyFolder(AppPaths.PrivateTemp, true);
             PathMapper.Instance.Dispose();
+            ProcessTraffic.Dispose();
         }
 
         private readonly struct TcpConnKey : IEquatable<TcpConnKey>

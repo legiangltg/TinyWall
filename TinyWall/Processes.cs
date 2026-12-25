@@ -11,15 +11,25 @@ using System.Windows.Forms;
 
 namespace pylorak.TinyWall
 {
+    internal enum ProcessSelectAction
+    {
+        Whitelist = 0,
+        HardBlock = 1,
+        DetailedRule = 2
+    }
+
     internal partial class ProcessesForm : Form
     {
         internal readonly List<ProcessInfo> Selection = new();
+        internal ProcessSelectAction SelectedAction { get; private set; } = ProcessSelectAction.Whitelist;
         private readonly AsyncIconScanner IconScanner;
         private readonly Size IconSize = new((int)Math.Round(16 * Utils.DpiScalingFactor), (int)Math.Round(16 * Utils.DpiScalingFactor));
         private readonly DarkModeCS? DarkMode;
         private readonly WmPaintFilter? ListRepaintFilter;
         private readonly CheckBox chkProcessTree;
         private readonly TextBox txtFilter;
+        private readonly Button? btnHardBlock;
+        private readonly Button? btnDetailedRule;
         private IComparer? SavedListSorter;
         private bool EnableListUpdate;
 
@@ -90,6 +100,59 @@ namespace pylorak.TinyWall
             };
             this.Controls.Add(chkProcessTree);
 
+            if (multiSelect)
+            {
+                this.MinimumSize = new Size(780, 340);
+
+                btnHardBlock = new Button
+                {
+                    Text = Utils.T("Hard Block", "Chặn cứng"),
+                    Size = new Size(116, btnOK.Height),
+                    Location = new Point(btnOK.Left - 124, btnOK.Top),
+                    Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+                    Enabled = false,
+                    Image = GlobalInstances.RemoveBtnIcon,
+                    TextImageRelation = TextImageRelation.ImageBeforeText,
+                    UseVisualStyleBackColor = true
+                };
+                btnHardBlock.Click += (_, _) => CompleteWithAction(ProcessSelectAction.HardBlock);
+
+                btnDetailedRule = new Button
+                {
+                    Text = Utils.T("Custom Rule...", "Quy tắc chi tiết..."),
+                    Size = new Size(134, btnOK.Height),
+                    Location = new Point(btnOK.Left - 266, btnOK.Top),
+                    Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+                    Enabled = false,
+                    Image = GlobalInstances.ModifyBtnIcon,
+                    TextImageRelation = TextImageRelation.ImageBeforeText,
+                    UseVisualStyleBackColor = true
+                };
+                btnDetailedRule.Click += (_, _) => CompleteWithAction(ProcessSelectAction.DetailedRule);
+
+                this.Controls.Add(btnHardBlock);
+                this.Controls.Add(btnDetailedRule);
+
+                var ctxProc = new ContextMenuStrip();
+                var mnuCtxWl = new ToolStripMenuItem(Utils.T("Whitelist (Allow)", "Whitelist (Cho phép)"), GlobalInstances.ApplyBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.Whitelist));
+                var mnuCtxBlock = new ToolStripMenuItem(Utils.T("Hard Block (In & Out)", "Chặn cứng (Vào & Ra)"), GlobalInstances.RemoveBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.HardBlock));
+                var mnuCtxRule = new ToolStripMenuItem(Utils.T("Detailed Rule (App + IP / Port)...", "Tạo quy tắc chi tiết (App + IP / Port)..."), GlobalInstances.ModifyBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.DetailedRule));
+                ctxProc.Items.AddRange(new ToolStripItem[]
+                {
+                    mnuCtxWl, mnuCtxBlock, mnuCtxRule,
+                    new ToolStripSeparator(),
+                    new ToolStripMenuItem(Utils.T("Refresh (F5)", "Làm mới (F5)"), null, (_, _) => UpdateList())
+                });
+                ctxProc.Opening += (_, _) =>
+                {
+                    int cnt = listView.SelectedItems.Count;
+                    mnuCtxWl.Enabled = cnt > 0;
+                    mnuCtxBlock.Enabled = cnt > 0;
+                    mnuCtxRule.Enabled = cnt == 1;
+                };
+                listView.ContextMenuStrip = ctxProc;
+            }
+
             this.KeyPreview = true;
             this.KeyDown += (_, e) =>
             {
@@ -135,18 +198,32 @@ namespace pylorak.TinyWall
             this.DialogResult = System.Windows.Forms.DialogResult.Cancel;
         }
 
+        private void CompleteWithAction(ProcessSelectAction action)
+        {
+            if (listView.SelectedItems.Count == 0)
+                return;
+
+            this.Selection.Clear();
+            for (int i = 0; i < listView.SelectedItems.Count; ++i)
+                this.Selection.Add((ProcessInfo)listView.SelectedItems[i].Tag);
+
+            SelectedAction = action;
+            this.DialogResult = System.Windows.Forms.DialogResult.OK;
+        }
+
         private void btnOK_Click(object sender, EventArgs e)
         {
-            for (int i = 0; i < listView.SelectedItems.Count; ++i)
-            {
-                this.Selection.Add((ProcessInfo)listView.SelectedItems[i].Tag);
-            }
-            this.DialogResult = System.Windows.Forms.DialogResult.OK;
+            CompleteWithAction(ProcessSelectAction.Whitelist);
         }
 
         private void listView_SelectedIndexChanged(object sender, EventArgs e)
         {
-            btnOK.Enabled = listView.SelectedItems.Count > 0;
+            int cnt = listView.SelectedItems.Count;
+            btnOK.Enabled = cnt > 0;
+            if (btnHardBlock != null)
+                btnHardBlock.Enabled = cnt > 0;
+            if (btnDetailedRule != null)
+                btnDetailedRule.Enabled = cnt == 1;
         }
 
         private void listView_DoubleClick(object sender, EventArgs e)

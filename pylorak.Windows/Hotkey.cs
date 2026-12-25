@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Permissions;
@@ -52,11 +52,14 @@ namespace pylorak.Windows
 
             if (disposing)
             {
-                // Dispose managed resources - nothing here for now
+                try { Application.RemoveMessageFilter(this); } catch { }
+                try { Unregister(); } catch { }
+            }
+            else
+            {
+                this.registered = false;
             }
 
-            Application.RemoveMessageFilter(this);
-            Unregister();
             base.Dispose(disposing);
         }
 

@@ -105,6 +105,7 @@ namespace pylorak.TinyWall
             listRules.Columns.Add(Utils.T("Status", "Trạng thái"), 90);
             listRules.Columns.Add(Utils.T("Note", "Ghi chú"), 260);
             listRules.DoubleClick += (_, _) => EditSelectedRule();
+            ListViewSortHelper.Attach(listRules);
             listRules.KeyDown += (_, e) =>
             {
                 if (e.KeyCode == Keys.Delete)

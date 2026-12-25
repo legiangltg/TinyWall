@@ -48,6 +48,23 @@ namespace pylorak.TinyWall
             list.Columns.Add(Utils.T("Outside", "Ngoài khung giờ"), 120);
             list.Columns.Add(Utils.T("Status", "Trạng thái"), 130);
             list.DoubleClick += (_, _) => EditSelected();
+            list.ColumnClick += (_, e) =>
+            {
+                var old = list.ListViewItemSorter as ListViewItemComparer;
+                var next = new ListViewItemComparer(e.Column, null, (old == null || old.Column != e.Column) || !old.Ascending);
+                list.ListViewItemSorter = next;
+                list.Sort();
+                for (int i = 0; i < list.Columns.Count; ++i)
+                {
+                    string t = list.Columns[i].Text;
+                    if (t.EndsWith(" ▲", StringComparison.Ordinal) || t.EndsWith(" ▼", StringComparison.Ordinal))
+                        t = t.Substring(0, t.Length - 2);
+                    if (i == e.Column)
+                        t += next.Ascending ? " ▲" : " ▼";
+                    if (!string.Equals(list.Columns[i].Text, t, StringComparison.Ordinal))
+                        list.Columns[i].Text = t;
+                }
+            };
             list.KeyDown += (_, e) =>
             {
                 if (e.KeyCode == Keys.Delete)

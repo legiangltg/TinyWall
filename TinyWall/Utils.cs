@@ -738,6 +738,38 @@ namespace pylorak.TinyWall
         internal static string T(string en, string vi)
             => IsVietnameseUi ? vi : en;
 
+        internal static string ResolveKnownSvchostService(RuleDirection dir, int localPort, int remotePort)
+        {
+            int pIn = localPort;
+            int pOut = remotePort;
+            if ((dir == RuleDirection.Out && pOut == 53) || pIn == 5355 || pOut == 5355 || pIn == 5353 || pOut == 5353)
+                return "Dnscache";
+            if ((dir == RuleDirection.In) && (pIn == 3389))
+                return "termservice";
+            if ((dir == RuleDirection.Out) && (pOut == 123))
+                return "W32Time";
+            if (pIn == 67 || pIn == 68 || pOut == 67 || pOut == 68 || pIn == 546 || pIn == 547)
+                return "Dhcp";
+            return string.Empty;
+        }
+
+        [System.Runtime.InteropServices.DllImport("shell32.dll")]
+        private static extern int SHQueryUserNotificationState(out int pquns);
+
+        internal static bool IsUserInFullscreenOrBusy()
+        {
+            try
+            {
+                if (SHQueryUserNotificationState(out int state) == 0)
+                {
+                    // QUNS_BUSY (2), QUNS_RUNNING_D3D_FULL_SCREEN (3), QUNS_PRESENTATION_MODE (4), QUNS_QUIET_TIME (7)
+                    return (state == 2) || (state == 3) || (state == 4) || (state == 7);
+                }
+            }
+            catch { }
+            return false;
+        }
+
         internal static uint GetValidParentPid(uint pid, Dictionary<uint, pylorak.Windows.ProcessSnapshotEntry> procMap)
         {
             if ((pid == 0) || !procMap.TryGetValue(pid, out var child))

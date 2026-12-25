@@ -144,6 +144,7 @@ namespace pylorak.TinyWall
             listResults.Columns.Add(Utils.T("Category", "Phân loại"), 130);
             listResults.Columns.Add(Utils.T("Result", "Kết quả"), 360);
             Utils.SetDoubleBuffering(listResults, true);
+            ListViewSortHelper.Attach(listResults);
 
             btnCheck = new Button
             {

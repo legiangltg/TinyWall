@@ -56,6 +56,8 @@ namespace pylorak.TinyWall
         public bool NotifyOnBlockedApp = false;
         [DataMember(EmitDefaultValue = false)]
         public bool NotifyOnBlockedInbound = false;
+        [DataMember(EmitDefaultValue = false)]
+        public bool SuppressPopupsInFullscreen = true;
 
         // History window
         [DataMember(EmitDefaultValue = false)]

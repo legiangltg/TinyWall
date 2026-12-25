@@ -55,8 +55,23 @@ namespace pylorak.TinyWall
     internal static class ConnectionHistoryStore
     {
         private static readonly object SyncRoot = new();
+        internal static volatile int AutoRetentionDays;
+        private static DateTime LastAutoPruneDateUtc = DateTime.MinValue;
 
         internal static string HistoryFilePath => Path.Combine(AppPaths.AppDataPath, "connections-history.jsonl");
+
+        internal static long GetFileSizeBytes()
+        {
+            try
+            {
+                var fi = new FileInfo(HistoryFilePath);
+                return fi.Exists ? fi.Length : 0;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
 
         internal static void Append(ConnectionHistoryEntry entry)
         {
@@ -96,6 +111,13 @@ namespace pylorak.TinyWall
                 using var sw = new StreamWriter(HistoryFilePath, true, Encoding.UTF8);
                 foreach (var line in lines)
                     sw.WriteLine(line);
+            }
+
+            int retainDays = AutoRetentionDays;
+            if ((retainDays > 0) && (DateTime.UtcNow.Date > LastAutoPruneDateUtc))
+            {
+                LastAutoPruneDateUtc = DateTime.UtcNow.Date;
+                PruneOlderThanDays(retainDays);
             }
         }
 
@@ -288,6 +310,27 @@ namespace pylorak.TinyWall
                     return;
 
                 RewriteLocked(Array.Empty<ConnectionHistoryEntry>());
+            }
+        }
+
+        internal static int PruneOlderThanDays(int retainDays)
+        {
+            if (retainDays <= 0)
+                return 0;
+
+            DateTime cutoff = DateTime.Now.Date.AddDays(-retainDays);
+            lock (SyncRoot)
+            {
+                if (!File.Exists(HistoryFilePath))
+                    return 0;
+
+                var entries = ReadAllLocked();
+                int before = entries.Count;
+                entries.RemoveAll(e => e.Timestamp < cutoff);
+                int removed = before - entries.Count;
+                if (removed > 0)
+                    RewriteLocked(entries);
+                return removed;
             }
         }
 

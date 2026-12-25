@@ -4,8 +4,11 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace pylorak.TinyWall
@@ -43,6 +46,15 @@ namespace pylorak.TinyWall
         private readonly TextBox txtCustomPorts;
         private readonly TextBox txtMalwarePortsPreview;
         private readonly TextBox txtCustomIps;
+
+        // Tab 3: URL Subscriptions & Auto-Update
+        private readonly ComboBox cmbAutoUpdate;
+        private readonly ListView listSubs;
+        private readonly Button btnSubAdd;
+        private readonly Button btnSubRemove;
+        private readonly Button btnSubUpdateNow;
+        private readonly List<BlocklistSubscription> WorkingSubscriptions = new();
+        private bool SuppressSubEvents;
 
         private readonly Button btnReload;
         private readonly Button btnSave;
@@ -89,8 +101,10 @@ namespace pylorak.TinyWall
 
             var tabHosts = new TabPage(Utils.T("Domain / Hosts Blocklist (hosts.custom)", "Danh sách Tên miền / Hosts (hosts.custom)"));
             var tabPortsIps = new TabPage(Utils.T("Ports & IP Blocklists", "Danh sách chặn Cổng & IP"));
+            var tabSubs = new TabPage(Utils.T("URL Subscriptions", "Đăng ký URL tự cập nhật"));
             tabs.TabPages.Add(tabHosts);
             tabs.TabPages.Add(tabPortsIps);
+            tabs.TabPages.Add(tabSubs);
 
             // --- Tab 1: Hosts ---
             chkEnableHosts = new CheckBox
@@ -166,10 +180,19 @@ namespace pylorak.TinyWall
             lblHostsStats = new Label
             {
                 Location = new Point(10, 68),
-                Size = new Size(740, 18),
+                Size = new Size(638, 18),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 AutoEllipsis = true
             };
+
+            var btnImportUrlHosts = new Button
+            {
+                Text = Utils.T("Load URL...", "Tải từ URL..."),
+                Location = new Point(656, 65),
+                Size = new Size(104, 24),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            btnImportUrlHosts.Click += async (_, _) => await ImportHostsFromUrlAsync();
 
             btnImportHosts = new Button
             {
@@ -210,7 +233,7 @@ namespace pylorak.TinyWall
                 chkEnableHosts, chkKeepHostsOnUpdate,
                 lblAddDomain, txtAddDomain, btnAddDomain,
                 lblSearch, txtSearch, btnFindNext, btnRemoveMatching,
-                lblHostsStats, btnImportHosts, txtHosts
+                lblHostsStats, btnImportUrlHosts, btnImportHosts, txtHosts
             });
 
             // --- Tab 2: Ports & IPs ---
@@ -220,6 +243,15 @@ namespace pylorak.TinyWall
                 Location = new Point(12, 12),
                 AutoSize = true
             };
+
+            var btnImportUrlIps = new Button
+            {
+                Text = Utils.T("Load IP List from URL...", "Tải IP Blocklist từ URL..."),
+                Location = new Point(686, 8),
+                Size = new Size(170, 26),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            btnImportUrlIps.Click += async (_, _) => await ImportIpsFromUrlAsync();
 
             var lblCustomPorts = new Label
             {
@@ -271,10 +303,95 @@ namespace pylorak.TinyWall
 
             tabPortsIps.Controls.AddRange(new Control[]
             {
-                chkEnablePortBlocklist,
+                chkEnablePortBlocklist, btnImportUrlIps,
                 lblCustomPorts, txtCustomPorts,
                 lblCustomIps, txtCustomIps,
                 lblBuiltInPorts, txtMalwarePortsPreview
+            });
+
+            // --- Tab 3: URL Subscriptions & Auto-Update ---
+            var lblAutoFreq = new Label
+            {
+                Text = Utils.T("Auto-update schedule:", "Lịch tự động cập nhật:"),
+                Location = new Point(12, 14),
+                AutoSize = true
+            };
+            cmbAutoUpdate = new ComboBox
+            {
+                Location = new Point(165, 10),
+                Width = 220,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cmbAutoUpdate.Items.AddRange(new object[]
+            {
+                new IntervalOption(0, Utils.T("Manual only", "Chỉ cập nhật thủ công")),
+                new IntervalOption(24, Utils.T("Daily (every 24 hours)", "Hàng ngày (mỗi 24 giờ)")),
+                new IntervalOption(168, Utils.T("Weekly (every 7 days)", "Hàng tuần (mỗi 7 ngày)"))
+            });
+
+            btnSubAdd = new Button
+            {
+                Text = Utils.T("Add Subscription...", "Thêm URL..."),
+                Location = new Point(494, 9),
+                Size = new Size(134, 26),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnSubAdd.Click += BtnSubAdd_Click;
+
+            btnSubRemove = new Button
+            {
+                Text = Utils.T("Remove", "Xóa"),
+                Location = new Point(634, 9),
+                Size = new Size(88, 26),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnSubRemove.Click += BtnSubRemove_Click;
+
+            btnSubUpdateNow = new Button
+            {
+                Text = Utils.T("Update Now", "Cập nhật ngay"),
+                Location = new Point(728, 9),
+                Size = new Size(128, 26),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnSubUpdateNow.Click += async (_, _) => await UpdateSubscriptionsNowAsync();
+
+            listSubs = new ListView
+            {
+                Location = new Point(12, 44),
+                Size = new Size(844, 444),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                View = View.Details,
+                CheckBoxes = true,
+                FullRowSelect = true,
+                GridLines = true,
+                HideSelection = false,
+                MultiSelect = true
+            };
+            listSubs.Columns.Add(Utils.T("Name", "Tên nguồn"), 210);
+            listSubs.Columns.Add(Utils.T("Target", "Loại"), 115);
+            listSubs.Columns.Add("URL", 270);
+            listSubs.Columns.Add(Utils.T("Last Updated", "Cập nhật gần nhất"), 140);
+            listSubs.Columns.Add(Utils.T("Last Added", "Mục mới thêm"), 95);
+            listSubs.ItemChecked += (_, e) =>
+            {
+                if (!SuppressSubEvents && e.Item.Tag is BlocklistSubscription sub)
+                    sub.Enabled = e.Item.Checked;
+            };
+            Utils.SetDoubleBuffering(listSubs, true);
+            ListViewSortHelper.Attach(listSubs, col => col switch
+            {
+                3 => SortColumnKind.DateTime,
+                4 => SortColumnKind.Numeric,
+                _ => SortColumnKind.Text
+            });
+
+            tabSubs.Controls.AddRange(new Control[]
+            {
+                lblAutoFreq, cmbAutoUpdate, btnSubAdd, btnSubRemove, btnSubUpdateNow, listSubs
             });
 
             // --- Bottom buttons ---
@@ -366,6 +483,15 @@ namespace pylorak.TinyWall
             txtCustomPorts.Text = bl.CustomBlockedPorts ?? string.Empty;
             txtCustomIps.Text = FormatIpsForMultiline(bl.CustomBlockedIps);
 
+            WorkingSubscriptions.Clear();
+            if (bl.Subscriptions != null)
+            {
+                foreach (var s in bl.Subscriptions)
+                    WorkingSubscriptions.Add(Utils.DeepClone(s));
+            }
+            SelectIntervalValue(bl.AutoUpdateIntervalHours);
+            RefreshSubscriptionsList();
+
             hostsLoaded = GlobalInstances.Controller.TryGetCustomHosts(out string hostsContent, out bool hostsActive);
             if (hostsLoaded)
             {
@@ -396,6 +522,11 @@ namespace pylorak.TinyWall
             chkEnablePortBlocklist.Enabled = master;
             txtCustomPorts.Enabled = master;
             txtCustomIps.Enabled = master;
+            cmbAutoUpdate.Enabled = master;
+            listSubs.Enabled = master;
+            btnSubAdd.Enabled = master;
+            btnSubRemove.Enabled = master;
+            btnSubUpdateNow.Enabled = master;
         }
 
         private static string NormalizeLineEndingsForTextBox(string text)
@@ -528,6 +659,352 @@ namespace pylorak.TinyWall
             txtAddDomain.Clear();
             txtHosts.SelectionStart = 0;
             txtHosts.ScrollToCaret();
+        }
+
+        private async Task ImportHostsFromUrlAsync()
+        {
+            string? url = PromptUrlDialog(
+                Utils.T("Download Hosts/Domain Blocklist", "Tải danh sách chặn Tên miền / Hosts từ URL"),
+                new[]
+                {
+                    ("StevenBlack Unified Hosts (Ads + Malware)", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),
+                    ("AdGuard DNS Filter (Hosts)", "https://v.firebog.net/hosts/AdguardDNS.txt")
+                });
+            if (string.IsNullOrWhiteSpace(url))
+                return;
+
+            string? downloaded = await DownloadUrlTextAsync(url!);
+            if (downloaded == null || this.IsDisposed)
+                return;
+
+            string updatedHosts = BlocklistSyncHelper.MergeDownloadedHostsText(txtHosts.Text, downloaded, url!, out int addedCount);
+            if (addedCount > 0)
+            {
+                txtHosts.Text = updatedHosts;
+                chkEnableBlocklists.Checked = true;
+                chkEnableHosts.Checked = true;
+            }
+            MessageBox.Show(this, Utils.T($"Imported {addedCount:N0} new domain(s) from URL.", $"Đã tải và thêm {addedCount:N0} tên miền mới từ URL."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private async Task ImportIpsFromUrlAsync()
+        {
+            string? url = PromptUrlDialog(
+                Utils.T("Download IP / CIDR Blocklist", "Tải danh sách chặn IP / CIDR từ URL"),
+                new[]
+                {
+                    ("Spamhaus DROP (IPv4 CIDR)", "https://www.spamhaus.org/drop/drop.txt"),
+                    ("Emerging Threats Compromised IPs", "https://rules.emergingthreats.net/blockrules/compromised-ips.txt")
+                });
+            if (string.IsNullOrWhiteSpace(url))
+                return;
+
+            string? downloaded = await DownloadUrlTextAsync(url!);
+            if (downloaded == null || this.IsDisposed)
+                return;
+
+            string mergedIps = BlocklistSyncHelper.MergeDownloadedIpsText(txtCustomIps.Text, downloaded, out int addedCount);
+            if (addedCount > 0)
+            {
+                txtCustomIps.Text = FormatIpsForMultiline(mergedIps);
+                chkEnableBlocklists.Checked = true;
+            }
+            MessageBox.Show(this, Utils.T($"Imported {addedCount:N0} new IP/CIDR entries from URL.", $"Đã tải và thêm {addedCount:N0} IP/CIDR mới từ URL."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private async Task<string?> DownloadUrlTextAsync(string url)
+        {
+            Cursor oldCur = this.Cursor;
+            this.Cursor = Cursors.WaitCursor;
+            try
+            {
+                return await BlocklistSyncHelper.DownloadTextAsync(url);
+            }
+            catch (Exception ex)
+            {
+                if (!this.IsDisposed)
+                    MessageBox.Show(this, $"{Utils.T("Failed to download URL.", "Tải danh sách từ URL thất bại.")}\r\n{ex.Message}", Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return null;
+            }
+            finally
+            {
+                if (!this.IsDisposed)
+                    this.Cursor = oldCur;
+            }
+        }
+
+        private sealed class IntervalOption
+        {
+            internal int Hours { get; }
+            private readonly string Label;
+            internal IntervalOption(int hours, string label) { Hours = hours; Label = label; }
+            public override string ToString() => Label;
+        }
+
+        private void SelectIntervalValue(int hours)
+        {
+            for (int i = 0; i < cmbAutoUpdate.Items.Count; ++i)
+            {
+                if (cmbAutoUpdate.Items[i] is IntervalOption opt && opt.Hours == hours)
+                {
+                    cmbAutoUpdate.SelectedIndex = i;
+                    return;
+                }
+            }
+            cmbAutoUpdate.SelectedIndex = 0;
+        }
+
+        private void RefreshSubscriptionsList()
+        {
+            SuppressSubEvents = true;
+            listSubs.BeginUpdate();
+            try
+            {
+                listSubs.Items.Clear();
+                foreach (var sub in WorkingSubscriptions)
+                {
+                    var item = new ListViewItem(string.IsNullOrWhiteSpace(sub.Name) ? sub.Url : sub.Name)
+                    {
+                        Checked = sub.Enabled,
+                        Tag = sub
+                    };
+                    item.SubItems.Add(sub.Target == BlocklistTarget.Ips
+                        ? Utils.T("IP / CIDR", "IP / CIDR")
+                        : Utils.T("Domains / Hosts", "Tên miền / Hosts"));
+                    item.SubItems.Add(sub.Url);
+                    item.SubItems.Add(sub.LastUpdatedUtc > DateTime.MinValue
+                        ? sub.LastUpdatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                        : Utils.T("Never", "Chưa tải"));
+                    item.SubItems.Add(sub.LastEntryCount.ToString());
+                    listSubs.Items.Add(item);
+                }
+            }
+            finally
+            {
+                listSubs.EndUpdate();
+                SuppressSubEvents = false;
+            }
+        }
+
+        private void BtnSubAdd_Click(object? sender, EventArgs e)
+        {
+            using var dlg = new Form
+            {
+                Text = Utils.T("Add Blocklist Subscription", "Thêm nguồn Blocklist tự cập nhật"),
+                Icon = Resources.Icons.firewall,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(520, 220)
+            };
+            Utils.SetRightToLeft(dlg);
+
+            var subPresets = new (string Name, BlocklistTarget Target, string Url)[]
+            {
+                ("StevenBlack Unified Hosts (Domains)", BlocklistTarget.Domains, "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),
+                ("AdGuard DNS Filter (Domains)", BlocklistTarget.Domains, "https://v.firebog.net/hosts/AdguardDNS.txt"),
+                ("Spamhaus DROP (IP/CIDR)", BlocklistTarget.Ips, "https://www.spamhaus.org/drop/drop.txt"),
+                ("Emerging Threats Compromised IPs (IP)", BlocklistTarget.Ips, "https://rules.emergingthreats.net/blockrules/compromised-ips.txt")
+            };
+
+            var lblPreset = new Label { Text = Utils.T("Preset:", "Mẫu gợi ý:"), Location = new Point(12, 14), AutoSize = true };
+            var cmbPreset = new ComboBox { Location = new Point(12, 34), Width = 496, DropDownStyle = ComboBoxStyle.DropDownList };
+            foreach (var p in subPresets)
+                cmbPreset.Items.Add(p.Name);
+            cmbPreset.Items.Add(Utils.T("Custom URL...", "Tự nhập URL..."));
+
+            var lblName = new Label { Text = Utils.T("Name:", "Tên:"), Location = new Point(12, 64), AutoSize = true };
+            var txtName = new TextBox { Location = new Point(12, 82), Width = 310 };
+            var lblKind = new Label { Text = Utils.T("Type:", "Loại:"), Location = new Point(334, 64), AutoSize = true };
+            var cmbKind = new ComboBox { Location = new Point(334, 82), Width = 174, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbKind.Items.Add(Utils.T("Domains / Hosts", "Tên miền / Hosts"));
+            cmbKind.Items.Add(Utils.T("IP / CIDR", "IP / CIDR"));
+            cmbKind.SelectedIndex = 0;
+
+            var lblUrl = new Label { Text = "URL:", Location = new Point(12, 114), AutoSize = true };
+            var txtUrl = new TextBox { Location = new Point(12, 132), Width = 496 };
+
+            cmbPreset.SelectedIndexChanged += (_, _) =>
+            {
+                if ((cmbPreset.SelectedIndex >= 0) && (cmbPreset.SelectedIndex < subPresets.Length))
+                {
+                    var p = subPresets[cmbPreset.SelectedIndex];
+                    txtName.Text = p.Name;
+                    cmbKind.SelectedIndex = (p.Target == BlocklistTarget.Ips) ? 1 : 0;
+                    txtUrl.Text = p.Url;
+                }
+                else
+                {
+                    txtName.Clear();
+                    txtUrl.Clear();
+                }
+            };
+            cmbPreset.SelectedIndex = 0;
+
+            var btnOk = new Button { Text = Utils.T("Add", "Thêm"), DialogResult = DialogResult.OK, Location = new Point(328, 174), Size = new Size(88, 28) };
+            var btnCan = new Button { Text = Utils.T("Cancel", "Hủy"), DialogResult = DialogResult.Cancel, Location = new Point(422, 174), Size = new Size(86, 28) };
+            dlg.AcceptButton = btnOk;
+            dlg.CancelButton = btnCan;
+            dlg.Controls.AddRange(new Control[] { lblPreset, cmbPreset, lblName, txtName, lblKind, cmbKind, lblUrl, txtUrl, btnOk, btnCan });
+
+            if (Utils.IsDarkModeActive(ActiveConfig.Controller))
+                _ = new DarkModeCS(dlg, false) { ColorMode = DarkModeCS.DisplayMode.DarkMode };
+
+            if (dlg.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            string u = txtUrl.Text.Trim();
+            if (!Uri.TryCreate(u, UriKind.Absolute, out _))
+            {
+                MessageBox.Show(this, Utils.T("Please enter a valid URL.", "Vui lòng nhập URL hợp lệ."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            WorkingSubscriptions.Add(new BlocklistSubscription
+            {
+                Name = string.IsNullOrWhiteSpace(txtName.Text) ? u : txtName.Text.Trim(),
+                Url = u,
+                Target = (cmbKind.SelectedIndex == 1) ? BlocklistTarget.Ips : BlocklistTarget.Domains,
+                Enabled = true
+            });
+            RefreshSubscriptionsList();
+        }
+
+        private void BtnSubRemove_Click(object? sender, EventArgs e)
+        {
+            if (listSubs.SelectedItems.Count == 0)
+                return;
+
+            foreach (ListViewItem it in listSubs.SelectedItems)
+            {
+                if (it.Tag is BlocklistSubscription sub)
+                    WorkingSubscriptions.Remove(sub);
+            }
+            RefreshSubscriptionsList();
+        }
+
+        private async Task UpdateSubscriptionsNowAsync()
+        {
+            var enabled = new List<BlocklistSubscription>();
+            foreach (var s in WorkingSubscriptions)
+            {
+                if (s.Enabled && !string.IsNullOrWhiteSpace(s.Url))
+                    enabled.Add(s);
+            }
+
+            if (enabled.Count == 0)
+            {
+                MessageBox.Show(this, Utils.T("No enabled URL subscriptions to update.", "Không có nguồn URL nào đang bật để cập nhật."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            btnSubUpdateNow.Enabled = false;
+            Cursor oldCur = this.Cursor;
+            this.Cursor = Cursors.WaitCursor;
+            int totalDomains = 0;
+            int totalIps = 0;
+            int errors = 0;
+            try
+            {
+                foreach (var sub in enabled)
+                {
+                    try
+                    {
+                        string content = await BlocklistSyncHelper.DownloadTextAsync(sub.Url);
+                        if (this.IsDisposed)
+                            return;
+
+                        if (sub.Target == BlocklistTarget.Domains)
+                        {
+                            txtHosts.Text = BlocklistSyncHelper.MergeDownloadedHostsText(txtHosts.Text, content, sub.Name, out int added);
+                            sub.LastUpdatedUtc = DateTime.UtcNow;
+                            sub.LastEntryCount = added;
+                            totalDomains += added;
+                            if (added > 0)
+                                chkEnableHosts.Checked = true;
+                        }
+                        else
+                        {
+                            string merged = BlocklistSyncHelper.MergeDownloadedIpsText(txtCustomIps.Text, content, out int added);
+                            if (added > 0)
+                                txtCustomIps.Text = FormatIpsForMultiline(merged);
+                            sub.LastUpdatedUtc = DateTime.UtcNow;
+                            sub.LastEntryCount = added;
+                            totalIps += added;
+                        }
+                    }
+                    catch
+                    {
+                        errors++;
+                    }
+                }
+
+                if (totalDomains > 0 || totalIps > 0)
+                    chkEnableBlocklists.Checked = true;
+
+                RefreshSubscriptionsList();
+                MessageBox.Show(
+                    this,
+                    Utils.T(
+                        $"Subscription sync finished: +{totalDomains:N0} domain(s), +{totalIps:N0} IP/CIDR, {errors} error(s).\r\nClick 'Save & Apply' to commit changes.",
+                        $"Đồng bộ hoàn tất: +{totalDomains:N0} tên miền mới, +{totalIps:N0} IP/CIDR mới, {errors} lỗi.\r\nNhấn 'Lưu & Áp dụng' để áp dụng thay đổi."),
+                    Resources.Messages.TinyWall,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            finally
+            {
+                if (!this.IsDisposed)
+                {
+                    this.Cursor = oldCur;
+                    btnSubUpdateNow.Enabled = chkEnableBlocklists.Checked;
+                }
+            }
+        }
+
+        private string? PromptUrlDialog(string title, (string Name, string Url)[] presets)
+        {
+            using var dlg = new Form
+            {
+                Text = title,
+                Icon = Resources.Icons.firewall,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(520, 155)
+            };
+            Utils.SetRightToLeft(dlg);
+
+            var lblPreset = new Label { Text = Utils.T("Preset source:", "Nguồn gợi ý:"), Location = new Point(12, 14), AutoSize = true };
+            var cmb = new ComboBox { Location = new Point(12, 34), Width = 496, DropDownStyle = ComboBoxStyle.DropDownList };
+            foreach (var p in presets)
+                cmb.Items.Add(p.Name);
+            cmb.Items.Add(Utils.T("Custom URL...", "Nhập URL tùy chỉnh..."));
+
+            var lblUrl = new Label { Text = "URL:", Location = new Point(12, 66), AutoSize = true };
+            var txtUrl = new TextBox { Location = new Point(12, 84), Width = 496 };
+            cmb.SelectedIndexChanged += (_, _) =>
+            {
+                if ((cmb.SelectedIndex >= 0) && (cmb.SelectedIndex < presets.Length))
+                    txtUrl.Text = presets[cmb.SelectedIndex].Url;
+                else
+                    txtUrl.Clear();
+            };
+            if (presets.Length > 0)
+                cmb.SelectedIndex = 0;
+
+            var btnOk = new Button { Text = Utils.T("Download", "Tải về"), DialogResult = DialogResult.OK, Location = new Point(328, 116), Size = new Size(88, 28) };
+            var btnCan = new Button { Text = Utils.T("Cancel", "Hủy"), DialogResult = DialogResult.Cancel, Location = new Point(422, 116), Size = new Size(86, 28) };
+            dlg.AcceptButton = btnOk;
+            dlg.CancelButton = btnCan;
+            dlg.Controls.AddRange(new Control[] { lblPreset, cmb, lblUrl, txtUrl, btnOk, btnCan });
+
+            if (Utils.IsDarkModeActive(ActiveConfig.Controller))
+                _ = new DarkModeCS(dlg, false) { ColorMode = DarkModeCS.DisplayMode.DarkMode };
+
+            return (dlg.ShowDialog(this) == DialogResult.OK) ? txtUrl.Text.Trim() : null;
         }
 
         private void BtnFindNext_Click(object? sender, EventArgs e)
@@ -713,6 +1190,10 @@ namespace pylorak.TinyWall
                 target.UserEditedHosts = chkKeepHostsOnUpdate.Checked || hostsChanged;
                 target.CustomBlockedPorts = normalizedPorts;
                 target.CustomBlockedIps = normalizedIps;
+                target.AutoUpdateIntervalHours = (cmbAutoUpdate.SelectedItem is IntervalOption iOpt1) ? iOpt1.Hours : 24;
+                target.Subscriptions = new List<BlocklistSubscription>();
+                foreach (var s in WorkingSubscriptions)
+                    target.Subscriptions.Add(Utils.DeepClone(s));
 
                 if (hostsChanged)
                 {
@@ -738,6 +1219,10 @@ namespace pylorak.TinyWall
             confCopy.Blocklists.UserEditedHosts = chkKeepHostsOnUpdate.Checked || hostsChanged;
             confCopy.Blocklists.CustomBlockedPorts = normalizedPorts;
             confCopy.Blocklists.CustomBlockedIps = normalizedIps;
+            confCopy.Blocklists.AutoUpdateIntervalHours = (cmbAutoUpdate.SelectedItem is IntervalOption iOpt2) ? iOpt2.Hours : 24;
+            confCopy.Blocklists.Subscriptions = new List<BlocklistSubscription>();
+            foreach (var s in WorkingSubscriptions)
+                confCopy.Blocklists.Subscriptions.Add(Utils.DeepClone(s));
 
             var settingsResp = Controller.ApplyFirewallSettings(confCopy, !hostsChanged);
             if (settingsResp.Type != MessageType.PUT_SETTINGS)
@@ -757,6 +1242,187 @@ namespace pylorak.TinyWall
 
             LoadData();
             MessageBox.Show(this, Utils.T("Blocklists saved and applied.", "Đã lưu và áp dụng Blocklists."), Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
+
+    internal static class BlocklistSyncHelper
+    {
+        private static int _syncRunning;
+
+        internal static async Task<string> DownloadTextAsync(string url)
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+            return await http.GetStringAsync(url).ConfigureAwait(false);
+        }
+
+        internal static string MergeDownloadedHostsText(string existingHostsText, string downloadedText, string sourceLabel, out int addedCount)
+        {
+            var existingDomains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var sr = new StringReader(existingHostsText ?? string.Empty))
+            {
+                string? l;
+                while ((l = sr.ReadLine()) != null)
+                {
+                    string t = l.Trim();
+                    if ((t.Length == 0) || t.StartsWith("#", StringComparison.Ordinal))
+                        continue;
+                    var p = t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (p.Length >= 2)
+                        existingDomains.Add(p[1]);
+                    else if (p.Length == 1)
+                        existingDomains.Add(p[0]);
+                }
+            }
+
+            var addedLines = new StringBuilder();
+            addedCount = 0;
+            using (var sr = new StringReader(downloadedText ?? string.Empty))
+            {
+                string? l;
+                while ((l = sr.ReadLine()) != null)
+                {
+                    int hash = l.IndexOf('#');
+                    string clean = (hash >= 0 ? l.Substring(0, hash) : l).Trim();
+                    if (clean.Length == 0)
+                        continue;
+                    var parts = clean.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    string domain = (parts.Length >= 2) ? parts[1] : parts[0];
+                    if ((domain.Length == 0) || domain.StartsWith("!", StringComparison.Ordinal) || domain.Contains("/")
+                        || string.Equals(domain, "localhost", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(domain, "0.0.0.0", StringComparison.Ordinal))
+                        continue;
+                    if (existingDomains.Add(domain))
+                    {
+                        addedLines.Append("0.0.0.0 ").Append(domain).Append("\r\n");
+                        addedCount++;
+                    }
+                }
+            }
+
+            if (addedCount == 0)
+                return existingHostsText ?? string.Empty;
+
+            return (existingHostsText ?? string.Empty).TrimEnd()
+                + "\r\n# Imported from " + sourceLabel + "\r\n"
+                + addedLines.ToString();
+        }
+
+        internal static string MergeDownloadedIpsText(string existingIpsText, string downloadedText, out int addedCount)
+        {
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var merged = new List<string>();
+            foreach (string tok in (existingIpsText ?? string.Empty).Split(new[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string t = tok.Trim();
+                if ((t.Length > 0) && existing.Add(t))
+                    merged.Add(t);
+            }
+
+            addedCount = 0;
+            using (var sr = new StringReader(downloadedText ?? string.Empty))
+            {
+                string? l;
+                while ((l = sr.ReadLine()) != null)
+                {
+                    string clean = l.Trim();
+                    int semi = clean.IndexOf(';');
+                    if (semi >= 0) clean = clean.Substring(0, semi).Trim();
+                    int hash = clean.IndexOf('#');
+                    if (hash >= 0) clean = clean.Substring(0, hash).Trim();
+                    if (clean.Length == 0)
+                        continue;
+
+                    string firstTok = clean.Split(new[] { ' ', '\t', ',' }, StringSplitOptions.RemoveEmptyEntries)[0];
+                    if (LanIpRule.TryNormalizeAddress(firstTok, out string norm) && !string.IsNullOrEmpty(norm) && existing.Add(norm))
+                    {
+                        merged.Add(norm);
+                        addedCount++;
+                    }
+                }
+            }
+
+            return string.Join(",", merged);
+        }
+
+        internal static async Task SyncDueSubscriptionsAsync(TinyWallController controller, bool forceAll)
+        {
+            if (Interlocked.CompareExchange(ref _syncRunning, 1, 0) != 0)
+                return;
+
+            try
+            {
+                var srv = ActiveConfig.Service;
+                if (srv == null || !srv.Blocklists.EnableBlocklists || srv.Blocklists.Subscriptions == null || srv.Blocklists.Subscriptions.Count == 0)
+                    return;
+
+                int intervalHours = srv.Blocklists.AutoUpdateIntervalHours;
+                if (!forceAll && intervalHours <= 0)
+                    return;
+
+                DateTime nowUtc = DateTime.UtcNow;
+                var due = new List<int>();
+                for (int i = 0; i < srv.Blocklists.Subscriptions.Count; ++i)
+                {
+                    var s = srv.Blocklists.Subscriptions[i];
+                    if (!s.Enabled || string.IsNullOrWhiteSpace(s.Url))
+                        continue;
+                    if (forceAll || (s.LastUpdatedUtc == DateTime.MinValue) || ((nowUtc - s.LastUpdatedUtc).TotalHours >= intervalHours))
+                        due.Add(i);
+                }
+
+                if (due.Count == 0)
+                    return;
+
+                var confCopy = Utils.DeepClone(srv);
+                string hostsText = string.Empty;
+                bool hasHosts = GlobalInstances.Controller.TryGetCustomHosts(out hostsText, out _);
+                bool hostsChanged = false;
+                bool cfgChanged = false;
+
+                foreach (int idx in due)
+                {
+                    var sub = confCopy.Blocklists.Subscriptions[idx];
+                    try
+                    {
+                        string content = await DownloadTextAsync(sub.Url).ConfigureAwait(false);
+                        sub.LastUpdatedUtc = DateTime.UtcNow;
+                        cfgChanged = true;
+
+                        if ((sub.Target == BlocklistTarget.Domains) && hasHosts)
+                        {
+                            hostsText = MergeDownloadedHostsText(hostsText, content, sub.Name, out int added);
+                            sub.LastEntryCount = added;
+                            if (added > 0)
+                            {
+                                hostsChanged = true;
+                                confCopy.Blocklists.EnableHostsBlocklist = true;
+                            }
+                        }
+                        else if (sub.Target == BlocklistTarget.Ips)
+                        {
+                            confCopy.Blocklists.CustomBlockedIps = MergeDownloadedIpsText(confCopy.Blocklists.CustomBlockedIps, content, out int added);
+                            sub.LastEntryCount = added;
+                        }
+                    }
+                    catch { }
+                }
+
+                if (hostsChanged)
+                    GlobalInstances.Controller.SetCustomHosts(hostsText.Replace("\r\n", "\n"));
+
+                if (cfgChanged)
+                {
+                    Utils.Invoke(controller.SyncCtx, _ =>
+                    {
+                        try { controller.ApplyFirewallSettings(confCopy, true); } catch { }
+                    });
+                }
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _syncRunning, 0);
+            }
         }
     }
 }

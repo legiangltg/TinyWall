@@ -204,10 +204,19 @@ namespace pylorak.TinyWall
         private void InstallHostsFile(string sourcePath)
         {
             using var unlock = FileLocker.UnlockTemporarily(HOSTS_ACTIVE);
-            using (var afu = new AtomicFileUpdater(HOSTS_ACTIVE))
+            for (int attempt = 0; ; ++attempt)
             {
-                File.Copy(sourcePath, afu.TemporaryFilePath);
-                afu.Commit();
+                try
+                {
+                    using var afu = new AtomicFileUpdater(HOSTS_ACTIVE);
+                    File.Copy(sourcePath, afu.TemporaryFilePath);
+                    afu.Commit();
+                    break;
+                }
+                catch (Exception ex) when ((attempt < 3) && (ex is IOException || ex is UnauthorizedAccessException))
+                {
+                    System.Threading.Thread.Sleep(120);
+                }
             }
 
             // Important to only flush DNS cache after disposing afu above

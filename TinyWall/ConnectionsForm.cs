@@ -39,7 +39,6 @@ namespace pylorak.TinyWall
         private int updateGeneration = 0;
 
         private static readonly ConcurrentDictionary<string, string> ReverseDnsCache = new(StringComparer.OrdinalIgnoreCase);
-        private static readonly HttpClient GeoIpHttpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
 
         private const int COL_PROCESS = 0;
         private const int COL_SERVICE = 1;
@@ -57,6 +56,10 @@ namespace pylorak.TinyWall
         private const int COL_NOTE = 13;
         private const int COL_RHOST = 14;
         private const int COL_SIGNER = 15;
+        private const int COL_TX_RATE = 16;
+        private const int COL_RX_RATE = 17;
+        private const int COL_TOTAL_TRAFFIC = 18;
+        private Dictionary<uint, ProcessTrafficStat>? LatestTrafficByPid;
 
         internal ConnectionsForm(TinyWallController ctrl)
         {
@@ -163,14 +166,41 @@ namespace pylorak.TinyWall
                 Width = 160,
                 Tag = "colSigner"
             };
+            var colUploadRate = new ColumnHeader
+            {
+                Text = Utils.T("Upload Rate", "Tốc độ gửi"),
+                Width = 95,
+                Tag = "colUploadRate"
+            };
+            var colDownloadRate = new ColumnHeader
+            {
+                Text = Utils.T("Download Rate", "Tốc độ tải"),
+                Width = 95,
+                Tag = "colDownloadRate"
+            };
+            var colTotalTraffic = new ColumnHeader
+            {
+                Text = Utils.T("Total Up / Down", "Tổng Gửi / Nhận"),
+                Width = 145,
+                Tag = "colTotalTraffic"
+            };
             this.list.Columns.Add(colNote);
             this.list.Columns.Add(colRemoteHost);
             this.list.Columns.Add(colSigner);
+            this.list.Columns.Add(colUploadRate);
+            this.list.Columns.Add(colDownloadRate);
+            this.list.Columns.Add(colTotalTraffic);
             this.list.DoubleClick += (_, _) =>
             {
                 if (list.SelectedItems.Count == 1)
                     EditSelectedNotes();
             };
+
+            var mnuRuleBuilder = new ToolStripMenuItem(Utils.T("Create Rule (App / IP / Port / Combined)...", "Tạo quy tắc Allow / Block (App, IP, Port, Kết hợp)..."), GlobalInstances.ApplyBtnIcon);
+            mnuRuleBuilder.Click += (_, _) => OpenRuleBuilderForSelectedRow();
+
+            var mnuInspectRule = new ToolStripMenuItem(Utils.T("Inspect Matching Rule & Edit...", "Kiểm tra quy tắc khớp & Mở sửa..."), Resources.Icons.info);
+            mnuInspectRule.Click += (_, _) => InspectSelectedConnectionRule();
 
             var mnuUnblockPort = new ToolStripMenuItem(Utils.T("Unblock This Port Only...", "Mở chặn đúng cổng này..."), GlobalInstances.ApplyBtnIcon);
             mnuUnblockPort.Click += mnuUnblockPort_Click;
@@ -184,18 +214,20 @@ namespace pylorak.TinyWall
             var mnuSchedule = new ToolStripMenuItem(Utils.T("Schedule Block / Unblock (In & Out)...", "Lên lịch Chặn / Mở chặn (Vào & Ra)..."), Resources.Icons.firewall.ToBitmap());
             mnuSchedule.Click += mnuSchedule_Click;
             int unblockIdx = contextMenuStrip1.Items.IndexOf(mnuUnblock);
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 1) : 1, mnuUnblockPort);
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 2) : 2, mnuHardBlock);
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 3) : 3, mnuBlockRemoteIp);
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 4) : 4, mnuSchedule);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 1) : 1, mnuRuleBuilder);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 2) : 2, mnuInspectRule);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 3) : 3, mnuUnblockPort);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 4) : 4, mnuHardBlock);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 5) : 5, mnuBlockRemoteIp);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 6) : 6, mnuSchedule);
 
             var mnuConfigureLanIp = new ToolStripMenuItem(Utils.T("Configure LAN IP In/Out...", "Cấu hình IP LAN In/Out..."), Resources.Icons.network_drive_small);
             mnuConfigureLanIp.Click += mnuConfigureLanIp_Click;
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 5) : 5, mnuConfigureLanIp);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 7) : 7, mnuConfigureLanIp);
 
             var mnuEditNote = new ToolStripMenuItem(Utils.T("Edit Note...", "Sửa ghi chú..."), GlobalInstances.ModifyBtnIcon);
             mnuEditNote.Click += (_, _) => EditSelectedNotes();
-            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 6) : 6, mnuEditNote);
+            contextMenuStrip1.Items.Insert((unblockIdx >= 0) ? (unblockIdx + 8) : 8, mnuEditNote);
 
             var mnuLookupIpInfo = new ToolStripMenuItem(Utils.T("Lookup IP Info (Geo / ISP)...", "Tra cứu thông tin IP (Vị trí / ISP)..."), Resources.Icons.info);
             mnuLookupIpInfo.Click += async (_, _) => await LookupSelectedIpInfoAsync();
@@ -222,6 +254,8 @@ namespace pylorak.TinyWall
                 mnuBlockRemoteIp.Enabled = anyValidRemoteIp;
 
                 bool singleSel = (list.SelectedIndices.Count == 1);
+                mnuRuleBuilder.Enabled = singleSel;
+                mnuInspectRule.Enabled = singleSel;
                 bool canSchedule = singleSel && !string.IsNullOrEmpty(((ProcessInfo)list.SelectedItems[0].Tag).Path);
                 mnuSchedule.Enabled = canSchedule;
 
@@ -429,6 +463,14 @@ namespace pylorak.TinyWall
             int myGen = Interlocked.Increment(ref updateGeneration);
             IconScanner.CancelScan();
             var fwLogRequest = GlobalInstances.Controller.BeginReadFwLog();
+
+            var trafficMap = new Dictionary<uint, ProcessTrafficStat>();
+            if (GlobalInstances.Controller.TryGetProcessTraffic(out var pidStats, out _, out _))
+            {
+                foreach (var st in pidStats)
+                    trafficMap[st.ProcessId] = st;
+            }
+            LatestTrafficByPid = trafficMap;
 
             var packageList = new UwpPackageList();
             var itemColl = new List<ListViewItem>();
@@ -1091,8 +1133,25 @@ namespace pylorak.TinyWall
             li.SubItems.Add(string.Empty); // Remote Host
             string pSigner = BinaryTrustCache.TryGetCached(e.Path, out var pTrust) ? pTrust.DisplayLabel : string.Empty;
             li.SubItems.Add(pSigner);
+            AppendTrafficSubItems(li, e.Pid);
             ApplyVisualRowStyle(li, false, false, true);
             return li;
+        }
+
+        private void AppendTrafficSubItems(ListViewItem li, uint pid)
+        {
+            if (LatestTrafficByPid != null && LatestTrafficByPid.TryGetValue(pid, out var stat))
+            {
+                li.SubItems.Add(PerProcessTrafficMonitor.FormatByteRate(stat.SendBytesPerSec));
+                li.SubItems.Add(PerProcessTrafficMonitor.FormatByteRate(stat.RecvBytesPerSec));
+                li.SubItems.Add($"{PerProcessTrafficMonitor.FormatByteCount(stat.TotalSentBytes)} / {PerProcessTrafficMonitor.FormatByteCount(stat.TotalReceivedBytes)}");
+            }
+            else
+            {
+                li.SubItems.Add("-");
+                li.SubItems.Add("-");
+                li.SubItems.Add("0 B / 0 B");
+            }
         }
 
         private void ApplyVisualRowStyle(ListViewItem li, bool isBlocked, bool isListen, bool isParentPlaceholder, bool isSuspiciousUnsigned = false)
@@ -1153,6 +1212,7 @@ namespace pylorak.TinyWall
 
                 bool hasTrust = BinaryTrustCache.TryGetCached(e.Path, out var trustInfo);
                 li.SubItems.Add(hasTrust ? trustInfo.DisplayLabel : string.Empty);
+                AppendTrafficSubItems(li, e.Pid);
 
                 bool isBlocked = (dir != RuleDirection.Invalid);
                 bool isListen = !isBlocked && string.Equals(state, "Listen", StringComparison.OrdinalIgnoreCase);
@@ -1169,13 +1229,25 @@ namespace pylorak.TinyWall
             }
         }
 
+        private static SortColumnKind GetColumnSortKind(int column)
+        {
+            return column switch
+            {
+                COL_LPORT or COL_RPORT => SortColumnKind.Numeric,
+                COL_LADDR or COL_RADDR => SortColumnKind.IpAddress,
+                COL_TIMESTAMP => SortColumnKind.DateTime,
+                COL_TX_RATE or COL_RX_RATE or COL_TOTAL_TRAFFIC => SortColumnKind.ByteSize,
+                _ => SortColumnKind.Text
+            };
+        }
+
         private void list_ColumnClick(object sender, ColumnClickEventArgs e)
         {
             if (chkProcessTree.Checked)
                 return;
 
             var oldSorter = list.ListViewItemSorter as ListViewItemComparer;
-            var newSorter = new ListViewItemComparer(e.Column);
+            var newSorter = new ListViewItemComparer(e.Column, null, true, GetColumnSortKind(e.Column));
             if ((oldSorter != null) && (oldSorter.Column == newSorter.Column))
                 newSorter.Ascending = !oldSorter.Ascending;
 
@@ -1270,7 +1342,7 @@ namespace pylorak.TinyWall
         private void ConnectionsForm_Load(object sender, EventArgs e)
         {
             Utils.SetDoubleBuffering(list, true);
-            SavedListSorter = new ListViewItemComparer(10, null, false);
+            SavedListSorter = new ListViewItemComparer(COL_TIMESTAMP, null, false, SortColumnKind.DateTime);
             list.ListViewItemSorter = SavedListSorter;
 
             if (ActiveConfig.Controller.ConnFormWindowSize.Width != 0)
@@ -1649,29 +1721,189 @@ namespace pylorak.TinyWall
                 return;
             }
 
-            if (!Controller.EnsureUnlockedServer())
+            Controller.AddIpsToCustomBlocklist(ipsToAdd);
+            UpdateList();
+        }
+
+        private void OpenRuleBuilderForSelectedRow()
+        {
+            if (list.SelectedItems.Count != 1)
                 return;
 
-            var confCopy = Utils.DeepClone(ActiveConfig.Service);
-            confCopy.Blocklists.EnableBlocklists = true;
+            var li = list.SelectedItems[0];
+            var pi = (ProcessInfo)li.Tag;
+            string protoText = li.SubItems[COL_PROTOCOL].Text.Trim().ToUpperInvariant();
+            Protocol proto = protoText == "TCP" ? Protocol.TCP : (protoText == "UDP" ? Protocol.UDP : Protocol.TcpUdp);
+            int.TryParse(li.SubItems[COL_LPORT].Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int lport);
+            int.TryParse(li.SubItems[COL_RPORT].Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int rport);
 
-            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var merged = new List<string>();
-            foreach (var part in (confCopy.Blocklists.CustomBlockedIps ?? string.Empty).Split(new[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                string trimmed = part.Trim();
-                if ((trimmed.Length > 0) && existing.Add(trimmed))
-                    merged.Add(trimmed);
-            }
-            foreach (string ip in ipsToAdd)
-            {
-                if (existing.Add(ip))
-                    merged.Add(ip);
-            }
+            bool isInbound = string.Equals(li.SubItems[COL_DIRECTION].Text.Trim(), Resources.Messages.TrafficIn, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(li.SubItems[COL_STATE].Text.Trim(), "Listen", StringComparison.OrdinalIgnoreCase);
 
-            confCopy.Blocklists.CustomBlockedIps = string.Join(",", merged);
-            Controller.ApplyFirewallSettings(confCopy);
+            TryParsePublicOrLanIp(li.SubItems[COL_RADDR].Text, out IPAddress? rIp);
+
+            var entry = new FirewallLogEntry
+            {
+                Timestamp = DateTime.Now,
+                Event = FirewallLogEvent.ClassifyDrop,
+                AppPath = string.IsNullOrEmpty(pi.Path) ? "System" : pi.Path,
+                Protocol = proto,
+                Direction = isInbound ? RuleDirection.In : RuleDirection.Out,
+                LocalPort = lport,
+                RemotePort = rport,
+                RemoteIp = rIp?.GetAddressBytes()
+            };
+
+            string? explicitSvc = (pi.Services.Count == 1) ? pi.Services.First() : null;
+            Controller.OpenRuleBuilderForEntry(entry, this, explicitSvc);
             UpdateList();
+        }
+
+        private void InspectSelectedConnectionRule()
+        {
+            if (list.SelectedItems.Count != 1)
+                return;
+
+            var li = list.SelectedItems[0];
+            var pi = (ProcessInfo)li.Tag;
+            string protoText = li.SubItems[COL_PROTOCOL].Text.Trim().ToUpperInvariant();
+            Protocol proto = protoText == "TCP" ? Protocol.TCP : (protoText == "UDP" ? Protocol.UDP : Protocol.TcpUdp);
+            int.TryParse(li.SubItems[COL_LPORT].Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int lport);
+            int.TryParse(li.SubItems[COL_RPORT].Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int rport);
+
+            bool isInbound = string.Equals(li.SubItems[COL_DIRECTION].Text.Trim(), Resources.Messages.TrafficIn, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(li.SubItems[COL_STATE].Text.Trim(), "Listen", StringComparison.OrdinalIgnoreCase);
+
+            TryParsePublicOrLanIp(li.SubItems[COL_RADDR].Text, out IPAddress? rIp);
+            bool isLocalNet = string.Equals(li.SubItems[COL_NETWORK].Text.Trim(), "Local", StringComparison.OrdinalIgnoreCase);
+
+            var query = new ConnectionDiagnosticQuery
+            {
+                AppPath = pi.Path ?? string.Empty,
+                PackageId = pi.Package?.Sid,
+                Services = new List<string>(pi.Services),
+                Protocol = proto,
+                IsInbound = isInbound,
+                LocalPort = lport,
+                RemotePort = rport,
+                RemoteAddress = rIp,
+                IsLocalNetwork = isLocalNet
+            };
+
+            var res = RuleMatchDiagnostics.Diagnose(query, ActiveConfig.Service, Controller.GetCurrentMode());
+            using var dlg = new Form
+            {
+                Text = Utils.T("Rule Match Diagnostics - TinyWall", "Chẩn đoán quy tắc khớp - TinyWall"),
+                Icon = Resources.Icons.firewall,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(640, 320)
+            };
+            Utils.SetRightToLeft(dlg);
+
+            var lblVerdict = new Label
+            {
+                Text = $"{res.VerdictLabel}: {res.WinningRuleSummary}",
+                Font = new Font(dlg.Font, FontStyle.Bold),
+                Location = new Point(12, 12),
+                Size = new Size(616, 22),
+                AutoEllipsis = true
+            };
+            var txtDetails = new TextBox
+            {
+                Location = new Point(12, 40),
+                Size = new Size(616, 224),
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                Text = res.DetailsText
+            };
+            var btnEditMatch = new Button
+            {
+                Text = Utils.T("Edit Matching Rule...", "Mở sửa quy tắc khớp..."),
+                Location = new Point(12, 276),
+                Size = new Size(190, 30),
+                Image = GlobalInstances.ModifyBtnIcon,
+                TextImageRelation = TextImageRelation.ImageBeforeText
+            };
+            btnEditMatch.Click += (_, _) =>
+            {
+                dlg.DialogResult = DialogResult.Yes;
+                dlg.Close();
+            };
+            var btnCloseDlg = new Button
+            {
+                Text = Utils.T("Close", "Đóng"),
+                Location = new Point(538, 276),
+                Size = new Size(90, 30),
+                DialogResult = DialogResult.Cancel
+            };
+            dlg.CancelButton = btnCloseDlg;
+            dlg.Controls.AddRange(new Control[] { lblVerdict, txtDetails, btnEditMatch, btnCloseDlg });
+            if (Utils.IsDarkModeActive(ActiveConfig.Controller))
+                _ = new DarkModeCS(dlg, false) { ColorMode = DarkModeCS.DisplayMode.DarkMode };
+
+            if (dlg.ShowDialog(this) == DialogResult.Yes)
+            {
+                if (!Controller.EnsureUnlockedServer())
+                    return;
+
+                if (res.MatchedLanRule != null)
+                {
+                    using var lf = new LanRuleForm(Utils.DeepClone(res.MatchedLanRule));
+                    if (lf.ShowDialog(this) == DialogResult.OK)
+                    {
+                        var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                        int idx = confCopy.ActiveProfile.LanRules.FindIndex(r => r.Id == res.MatchedLanRule.Id);
+                        if (idx >= 0) confCopy.ActiveProfile.LanRules[idx] = lf.Rule;
+                        Controller.ApplyFirewallSettings(confCopy);
+                    }
+                }
+                else if (res.MatchedScheduleRule != null)
+                {
+                    using var sf = new ScheduleRuleForm(res.MatchedScheduleRule, true);
+                    if (sf.ShowDialog(this) == DialogResult.OK)
+                    {
+                        var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                        int idx = confCopy.ActiveProfile.ScheduledRules.FindIndex(r => r.Id == res.MatchedScheduleRule.Id);
+                        if (idx >= 0) confCopy.ActiveProfile.ScheduledRules[idx] = sf.Rule;
+                        Controller.ApplyFirewallSettings(confCopy);
+                    }
+                }
+                else if (res.MatchedAppException != null)
+                {
+                    var ex = res.MatchedAppException;
+                    if (ex.Policy is RuleListPolicy)
+                    {
+                        using var rf = new RuleListEditorForm(Utils.DeepClone(ex), true);
+                        if (rf.ShowDialog(this) == DialogResult.OK)
+                        {
+                            var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                            confCopy.ActiveProfile.AppExceptions.RemoveAll(a => a.Id == ex.Id);
+                            confCopy.ActiveProfile.AddExceptions(new[] { rf.EditedException });
+                            Controller.ApplyFirewallSettings(confCopy);
+                        }
+                    }
+                    else
+                    {
+                        using var af = new ApplicationExceptionForm(Utils.DeepClone(ex), true);
+                        if (af.ShowDialog(this) == DialogResult.OK)
+                        {
+                            var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                            confCopy.ActiveProfile.AppExceptions.RemoveAll(a => a.Id == ex.Id);
+                            confCopy.ActiveProfile.AddExceptions(af.ExceptionSettings);
+                            Controller.ApplyFirewallSettings(confCopy);
+                        }
+                    }
+                }
+                else
+                {
+                    Controller.ShowBlockedManager(res.ManagerTabIndex);
+                }
+                UpdateList();
+            }
         }
 
         private void HardBlockSelectedApps()
@@ -1715,68 +1947,7 @@ namespace pylorak.TinyWall
             if (!TryParsePublicOrLanIp(ipText, out IPAddress? ip) || (ip == null))
                 return;
 
-            string infoText;
-            var fwdMap = DnsCacheResolver.SnapshotIpToDomainMap();
-            fwdMap.TryGetValue(ip.ToString(), out string? fwdDomain);
-            string rdns = string.Empty;
-            try
-            {
-                var entry = await Dns.GetHostEntryAsync(ip.ToString());
-                rdns = entry.HostName ?? string.Empty;
-            }
-            catch { }
-
-            try
-            {
-                using var resp = await GeoIpHttpClient.GetAsync($"https://ipwho.is/{Uri.EscapeDataString(ip.ToString())}");
-                string json = await resp.Content.ReadAsStringAsync();
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
-
-                bool ok = !root.TryGetProperty("success", out var succProp) || succProp.GetBoolean();
-                if (!ok)
-                {
-                    string msg = root.TryGetProperty("message", out var msgP) ? (msgP.GetString() ?? Utils.T("Reserved / Private IP", "IP nội bộ / dành riêng")) : Utils.T("Lookup unavailable", "Không thể tra cứu");
-                    infoText =
-                        $"IP: {ip}\r\n" +
-                        $"{Utils.T("Forward DNS (Cache)", "DNS xuôi (Bộ nhớ đệm)")}: {(string.IsNullOrEmpty(fwdDomain) ? Utils.T("(none)", "(không có)") : fwdDomain)}\r\n" +
-                        $"{Utils.T("Reverse DNS", "DNS ngược")}: {(string.IsNullOrEmpty(rdns) ? Utils.T("(none)", "(không có)") : rdns)}\r\n" +
-                        $"{Utils.T("Details", "Chi tiết")}: {msg}";
-                }
-                else
-                {
-                    string country = root.TryGetProperty("country", out var cP) ? (cP.GetString() ?? "") : "";
-                    string region = root.TryGetProperty("region", out var rP) ? (rP.GetString() ?? "") : "";
-                    string city = root.TryGetProperty("city", out var ciP) ? (ciP.GetString() ?? "") : "";
-                    string isp = "";
-                    string org = "";
-                    string asn = "";
-                    if (root.TryGetProperty("connection", out var connP) && connP.ValueKind == JsonValueKind.Object)
-                    {
-                        if (connP.TryGetProperty("isp", out var ispP)) isp = ispP.GetString() ?? "";
-                        if (connP.TryGetProperty("org", out var orgP)) org = orgP.GetString() ?? "";
-                        if (connP.TryGetProperty("asn", out var asnP)) asn = asnP.ToString();
-                    }
-
-                    infoText =
-                        $"{Utils.T("IP Address", "Địa chỉ IP")}: {ip}\r\n" +
-                        $"{Utils.T("Forward DNS (Cache)", "DNS xuôi (Bộ nhớ đệm)")}: {(string.IsNullOrEmpty(fwdDomain) ? Utils.T("(none)", "(không có)") : fwdDomain)}\r\n" +
-                        $"{Utils.T("Reverse DNS", "DNS ngược")}: {(string.IsNullOrEmpty(rdns) ? Utils.T("(none)", "(không có)") : rdns)}\r\n" +
-                        $"{Utils.T("Location", "Vị trí")}: {string.Join(", ", new[] { city, region, country }.Where(s => !string.IsNullOrWhiteSpace(s)))}\r\n" +
-                        $"ISP: {isp}\r\n" +
-                        $"{Utils.T("Organization", "Tổ chức")}: {org}\r\n" +
-                        $"ASN: {asn}";
-                }
-            }
-            catch (Exception ex)
-            {
-                infoText =
-                    $"IP: {ip}\r\n" +
-                    $"{Utils.T("Forward DNS (Cache)", "DNS xuôi (Bộ nhớ đệm)")}: {(string.IsNullOrEmpty(fwdDomain) ? Utils.T("(none)", "(không có)") : fwdDomain)}\r\n" +
-                    $"{Utils.T("Reverse DNS", "DNS ngược")}: {(string.IsNullOrEmpty(rdns) ? Utils.T("(none)", "(không có)") : rdns)}\r\n" +
-                    $"{Utils.T("Geo/WHOIS lookup failed", "Tra cứu Geo/WHOIS thất bại")}: {ex.Message}";
-            }
-
+            string infoText = await IpInfoLookupHelper.LookupFormattedIpInfoAsync(ip);
             if (!this.IsDisposed)
                 MessageBox.Show(this, infoText, Utils.T($"IP Info - {ip}", $"Thông tin IP - {ip}"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }

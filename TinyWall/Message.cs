@@ -28,6 +28,7 @@ namespace pylorak.TinyWall
                 MessageType.CLEAR_CONNECTION_HISTORY => (TwMessage?)JsonSerializer.Deserialize<TwMessageSimple>(ref reader, SourceGenerationContext.Default.TwMessageSimple),
                 MessageType.GET_CUSTOM_HOSTS => (TwMessage?)JsonSerializer.Deserialize<TwMessageGetCustomHosts>(ref reader, SourceGenerationContext.Default.TwMessageGetCustomHosts),
                 MessageType.SET_CUSTOM_HOSTS => (TwMessage?)JsonSerializer.Deserialize<TwMessageSetCustomHosts>(ref reader, SourceGenerationContext.Default.TwMessageSetCustomHosts),
+                MessageType.GET_PROCESS_TRAFFIC => (TwMessage?)JsonSerializer.Deserialize<TwMessageGetProcessTraffic>(ref reader, SourceGenerationContext.Default.TwMessageGetProcessTraffic),
                 MessageType.IS_LOCKED => (TwMessage?)JsonSerializer.Deserialize<TwMessageIsLocked>(ref reader, SourceGenerationContext.Default.TwMessageIsLocked),
                 MessageType.UNLOCK => (TwMessage?)JsonSerializer.Deserialize<TwMessageUnlock>(ref reader, SourceGenerationContext.Default.TwMessageUnlock),
                 MessageType.MODE_SWITCH => (TwMessage?)JsonSerializer.Deserialize<TwMessageModeSwitch>(ref reader, SourceGenerationContext.Default.TwMessageModeSwitch),
@@ -75,6 +76,8 @@ namespace pylorak.TinyWall
                     JsonSerializer.Serialize<TwMessageGetCustomHosts>(writer, typedVal, SourceGenerationContext.Default.TwMessageGetCustomHosts); break;
                 case TwMessageSetCustomHosts typedVal:
                     JsonSerializer.Serialize<TwMessageSetCustomHosts>(writer, typedVal, SourceGenerationContext.Default.TwMessageSetCustomHosts); break;
+                case TwMessageGetProcessTraffic typedVal:
+                    JsonSerializer.Serialize<TwMessageGetProcessTraffic>(writer, typedVal, SourceGenerationContext.Default.TwMessageGetProcessTraffic); break;
                 case TwMessageIsLocked typedVal:
                     JsonSerializer.Serialize<TwMessageIsLocked>(writer, typedVal, SourceGenerationContext.Default.TwMessageIsLocked); break;
                 case TwMessageUnlock typedVal:
@@ -387,17 +390,24 @@ namespace pylorak.TinyWall
     public record TwMessageDeleteConnectionHistory : TwMessage
     {
         public Guid[] Ids { get; }
+        public int RetainDays { get; }
 
         [JsonConstructor]
-        public TwMessageDeleteConnectionHistory(Guid[] ids) :
+        public TwMessageDeleteConnectionHistory(Guid[] ids, int retainDays = 0) :
             base(MessageType.DELETE_CONNECTION_HISTORY)
         {
-            Ids = ids;
+            Ids = ids ?? Array.Empty<Guid>();
+            RetainDays = retainDays;
         }
 
         public static TwMessageDeleteConnectionHistory CreateRequest(Guid[] ids)
         {
-            return new TwMessageDeleteConnectionHistory(ids);
+            return new TwMessageDeleteConnectionHistory(ids, 0);
+        }
+
+        public static TwMessageDeleteConnectionHistory CreatePruneRequest(int retainDays)
+        {
+            return new TwMessageDeleteConnectionHistory(Array.Empty<Guid>(), retainDays);
         }
 
 #pragma warning disable IDE0079 // Remove unnecessary suppression
@@ -405,7 +415,7 @@ namespace pylorak.TinyWall
 #pragma warning restore IDE0079 // Remove unnecessary suppression
         public TwMessageDeleteConnectionHistory CreateResponse()
         {
-            return new TwMessageDeleteConnectionHistory(Array.Empty<Guid>());
+            return new TwMessageDeleteConnectionHistory(Array.Empty<Guid>(), 0);
         }
     }
 
@@ -652,6 +662,35 @@ namespace pylorak.TinyWall
         public TwMessageSetCustomHosts CreateResponse()
         {
             return new TwMessageSetCustomHosts(string.Empty);
+        }
+    }
+
+    public record TwMessageGetProcessTraffic : TwMessage
+    {
+        public ProcessTrafficStat[] PidStats { get; }
+        public ProcessTrafficStat[] AppStats { get; }
+        public bool MonitorActive { get; }
+
+        [JsonConstructor]
+        public TwMessageGetProcessTraffic(ProcessTrafficStat[] pidStats, ProcessTrafficStat[] appStats, bool monitorActive) :
+            base(MessageType.GET_PROCESS_TRAFFIC)
+        {
+            PidStats = pidStats ?? Array.Empty<ProcessTrafficStat>();
+            AppStats = appStats ?? Array.Empty<ProcessTrafficStat>();
+            MonitorActive = monitorActive;
+        }
+
+        public static TwMessageGetProcessTraffic CreateRequest()
+        {
+            return new TwMessageGetProcessTraffic(Array.Empty<ProcessTrafficStat>(), Array.Empty<ProcessTrafficStat>(), false);
+        }
+
+#pragma warning disable IDE0079 // Remove unnecessary suppression
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static")]
+#pragma warning restore IDE0079 // Remove unnecessary suppression
+        public TwMessageGetProcessTraffic CreateResponse(ProcessTrafficStat[] pidStats, ProcessTrafficStat[] appStats, bool monitorActive)
+        {
+            return new TwMessageGetProcessTraffic(pidStats, appStats, monitorActive);
         }
     }
 }

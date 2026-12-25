@@ -18,6 +18,7 @@ namespace pylorak.TinyWall
         READ_CONNECTION_HISTORY_DAYS,
         GET_CUSTOM_HOSTS,
         IS_LOCKED,
+        GET_PROCESS_TRAFFIC,
 
         // Unprivileged write commands (>1023)
         UNLOCK = 1024,

@@ -1,4 +1,4 @@
-﻿using DarkModeForms;
+using DarkModeForms;
 using pylorak.Windows;
 using System;
 using System.Collections.Generic;
@@ -37,6 +37,7 @@ namespace pylorak.TinyWall
             this.btnStartDetection.Image = GlobalInstances.ApplyBtnIcon;
 
             btnSelectImportant.Visible = false;
+            ListViewSortHelper.Attach(list, null, this.IconList);
         }
 
         private void btnStartDetection_Click(object sender, EventArgs e)

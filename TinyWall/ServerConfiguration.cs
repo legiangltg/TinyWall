@@ -18,6 +18,39 @@ namespace pylorak.TinyWall
         Unknown = 100
     }
 
+    public enum BlocklistTarget
+    {
+        Domains = 0,
+        Ips = 1
+    }
+
+    [DataContract(Namespace = "TinyWall")]
+    public sealed class BlocklistSubscription : ISerializable<BlocklistSubscription>
+    {
+        [DataMember(EmitDefaultValue = false)]
+        public string Name { get; set; } = string.Empty;
+
+        [DataMember(EmitDefaultValue = false)]
+        public string Url { get; set; } = string.Empty;
+
+        [DataMember(EmitDefaultValue = false)]
+        public BlocklistTarget Target { get; set; } = BlocklistTarget.Domains;
+
+        [DataMember(EmitDefaultValue = false)]
+        public bool Enabled { get; set; } = true;
+
+        [DataMember(EmitDefaultValue = false)]
+        public DateTime LastUpdatedUtc { get; set; } = DateTime.MinValue;
+
+        [DataMember(EmitDefaultValue = false)]
+        public int LastEntryCount { get; set; } = 0;
+
+        public System.Text.Json.Serialization.Metadata.JsonTypeInfo<BlocklistSubscription> GetJsonTypeInfo()
+        {
+            return SourceGenerationContext.Default.BlocklistSubscription;
+        }
+    }
+
     [DataContract(Namespace = "TinyWall")]
     public sealed class BlockListSettings
     {
@@ -38,6 +71,12 @@ namespace pylorak.TinyWall
 
         [DataMember(EmitDefaultValue = false)]
         public string CustomBlockedIps = string.Empty;
+
+        [DataMember(EmitDefaultValue = false)]
+        public List<BlocklistSubscription> Subscriptions { get; set; } = new List<BlocklistSubscription>();
+
+        [DataMember(EmitDefaultValue = false)]
+        public int AutoUpdateIntervalHours { get; set; } = 24;
     }
 
     [DataContract(Namespace = "TinyWall")]
@@ -266,6 +305,9 @@ namespace pylorak.TinyWall
         [DataMember(EmitDefaultValue = false)]
         public List<NetworkProfileRule> NetworkProfileRules { get; set; } = new List<NetworkProfileRule>();
 
+        [DataMember(EmitDefaultValue = false)]
+        public int HistoryRetentionDays { get; set; } = 0;
+
         private string _ActiveProfileName = string.Empty;
 
         [DataMember(EmitDefaultValue = false)]
@@ -333,6 +375,7 @@ namespace pylorak.TinyWall
         public void Normalize()
         {
             Blocklists ??= new BlockListSettings();
+            Blocklists.Subscriptions ??= new List<BlocklistSubscription>();
             Profiles ??= new List<ServerProfileConfiguration>();
             NetworkProfileRules ??= new List<NetworkProfileRule>();
             foreach (ServerProfileConfiguration profile in Profiles)
@@ -345,6 +388,7 @@ namespace pylorak.TinyWall
         private void OnDeserialized(StreamingContext sc)
         {
             Blocklists ??= new BlockListSettings();
+            Blocklists.Subscriptions ??= new List<BlocklistSubscription>();
             Profiles ??= new List<ServerProfileConfiguration>();
             NetworkProfileRules ??= new List<NetworkProfileRule>();
         }
@@ -359,4 +403,37 @@ namespace pylorak.TinyWall
         public ServerConfiguration() { }
 
     } // class
+
+    [DataContract(Namespace = "TinyWall")]
+    public sealed class RulesExportBundle : ISerializable<RulesExportBundle>
+    {
+        [DataMember(EmitDefaultValue = false)]
+        public List<FirewallExceptionV3> AppExceptions { get; set; } = new();
+
+        [DataMember(EmitDefaultValue = false)]
+        public List<ScheduledRule> ScheduledRules { get; set; } = new();
+
+        [DataMember(EmitDefaultValue = false)]
+        public List<LanIpRule> LanRules { get; set; } = new();
+
+        [DataMember(EmitDefaultValue = false)]
+        public List<string> BlockedInterfaces { get; set; } = new();
+
+        [DataMember(EmitDefaultValue = false)]
+        public string CustomBlockedIps { get; set; } = string.Empty;
+
+        [DataMember(EmitDefaultValue = false)]
+        public string CustomBlockedPorts { get; set; } = string.Empty;
+
+        [DataMember(EmitDefaultValue = false)]
+        public bool EnablePortBlocklist { get; set; }
+
+        [DataMember(EmitDefaultValue = false)]
+        public bool EnableHostsBlocklist { get; set; }
+
+        public JsonTypeInfo<RulesExportBundle> GetJsonTypeInfo()
+        {
+            return SourceGenerationContext.Default.RulesExportBundle;
+        }
+    }
 }

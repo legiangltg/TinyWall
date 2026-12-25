@@ -186,6 +186,14 @@ namespace pylorak.TinyWall
             return Endpoint.QueueMessage(TwMessageDeleteConnectionHistory.CreateRequest(ids)).Response.Type;
         }
 
+        public MessageType PruneConnectionHistory(int retainDays)
+        {
+            if (retainDays <= 0)
+                return MessageType.DELETE_CONNECTION_HISTORY;
+
+            return Endpoint.QueueMessage(TwMessageDeleteConnectionHistory.CreatePruneRequest(retainDays)).Response.Type;
+        }
+
         public MessageType ClearConnectionHistory()
         {
             return Endpoint.QueueMessage(TwMessageSimple.CreateRequest(MessageType.CLEAR_CONNECTION_HISTORY)).Response.Type;
@@ -209,6 +217,27 @@ namespace pylorak.TinyWall
         public MessageType SetCustomHosts(string content)
         {
             return Endpoint.QueueMessage(TwMessageSetCustomHosts.CreateRequest(content)).Response.Type;
+        }
+
+        public bool TryGetProcessTraffic(out ProcessTrafficStat[] pidStats, out ProcessTrafficStat[] appStats, out bool monitorActive)
+        {
+            try
+            {
+                var resp = Endpoint.QueueMessage(TwMessageGetProcessTraffic.CreateRequest()).Response;
+                if (resp is TwMessageGetProcessTraffic trafficResp)
+                {
+                    pidStats = trafficResp.PidStats;
+                    appStats = trafficResp.AppStats;
+                    monitorActive = trafficResp.MonitorActive;
+                    return true;
+                }
+            }
+            catch { }
+
+            pidStats = Array.Empty<ProcessTrafficStat>();
+            appStats = Array.Empty<ProcessTrafficStat>();
+            monitorActive = false;
+            return false;
         }
     }
 }

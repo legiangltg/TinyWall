@@ -6,6 +6,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -33,6 +35,8 @@ namespace pylorak.TinyWall
         private readonly CheckBox chkShowInternet;
         private readonly CheckBox chkShowLocal;
         private readonly TextBox txtSearch;
+        private readonly ComboBox cmbRetention;
+        private readonly Button btnPruneOld;
         private readonly Label lblStatus;
         private readonly Button btnStats;
         private readonly Button btnExportCsv;
@@ -69,6 +73,15 @@ namespace pylorak.TinyWall
             Utils.SetRightToLeft(this);
 
             ctxMenu = new ContextMenuStrip();
+            var mnuRuleBuilder = new ToolStripMenuItem(Utils.T("Create Rule (App / IP / Port / Combined)...", "Tạo quy tắc Allow / Block (App, IP, Port, Kết hợp)..."), GlobalInstances.ApplyBtnIcon);
+            mnuRuleBuilder.Click += (_, _) => OpenRuleBuilderForSelected();
+            var mnuBlockIp = new ToolStripMenuItem(Utils.T("Block Remote IP(s) (In & Out)...", "Chặn IP đích (Vào & Ra)..."), Resources.Icons.remove);
+            mnuBlockIp.Click += (_, _) => BlockSelectedRemoteIps();
+            var mnuLookupIp = new ToolStripMenuItem(Utils.T("Lookup IP Info (Geo / ISP)...", "Tra cứu thông tin IP (Vị trí / ISP)..."), Resources.Icons.info);
+            mnuLookupIp.Click += async (_, _) => await LookupSelectedIpInfoAsync();
+            var mnuOpenManager = new ToolStripMenuItem(Utils.T("Rules && Block Manager...", "Quản lý Quy tắc && Chặn..."), Resources.Icons.shield_red_small.ToBitmap());
+            mnuOpenManager.Click += (_, _) => Controller.ShowBlockedManager();
+
             var mnuDelete = new ToolStripMenuItem(Utils.T("Delete selected", "Xóa mục đã chọn"), Resources.Icons.remove);
             mnuDelete.Click += (_, _) => DeleteSelected();
             var mnuCopyRemote = new ToolStripMenuItem(Utils.T("Copy remote address", "Sao chép địa chỉ đích"), Resources.Icons.copy);
@@ -79,7 +92,14 @@ namespace pylorak.TinyWall
             mnuCopyCmd.Click += (_, _) => CopyFirstSelected(e => e.CommandLine);
             var mnuOpenFolder = new ToolStripMenuItem(Utils.T("Open folder", "Mở thư mục"), Resources.Icons.open_folder);
             mnuOpenFolder.Click += (_, _) => OpenFirstSelectedFolder();
-            ctxMenu.Items.AddRange(new ToolStripItem[] { mnuDelete, new ToolStripSeparator(), mnuCopyRemote, mnuCopyPath, mnuCopyCmd, mnuOpenFolder });
+            ctxMenu.Items.AddRange(new ToolStripItem[]
+            {
+                mnuRuleBuilder, mnuBlockIp, mnuLookupIp, mnuOpenManager,
+                new ToolStripSeparator(),
+                mnuDelete,
+                new ToolStripSeparator(),
+                mnuCopyRemote, mnuCopyPath, mnuCopyCmd, mnuOpenFolder
+            });
 
             // Top day-based pagination bar
             var lblDay = new Label
@@ -207,11 +227,23 @@ namespace pylorak.TinyWall
 
             list.RetrieveVirtualItem += List_RetrieveVirtualItem;
             list.ColumnClick += List_ColumnClick;
-            ctxMenu.Opening += (_, e) =>
+            ctxMenu.Opening += (_s, e) =>
             {
                 if (list.SelectedIndices.Count == 0)
                     e.Cancel = true;
                 bool single = list.SelectedIndices.Count == 1;
+                mnuRuleBuilder.Enabled = single;
+                bool anyValidIp = false;
+                foreach (int idx in list.SelectedIndices)
+                {
+                    if ((idx >= 0) && (idx < FilteredEntries.Count) && TryParseRemoteIp(FilteredEntries[idx].RemoteAddress, out _))
+                    {
+                        anyValidIp = true;
+                        break;
+                    }
+                }
+                mnuBlockIp.Enabled = anyValidIp;
+                mnuLookupIp.Enabled = single && TryParseRemoteIp(FilteredEntries[list.SelectedIndices[0]].RemoteAddress, out _);
                 mnuCopyRemote.Enabled = single;
                 mnuCopyPath.Enabled = single;
                 mnuCopyCmd.Enabled = single;
@@ -238,8 +270,55 @@ namespace pylorak.TinyWall
             chkShowLocal.CheckedChanged += FilterChanged;
 
             var lblSearch = new Label { Text = Utils.T("Search:", "Tìm kiếm:"), Location = new Point(436, 458), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            txtSearch = new TextBox { Location = new Point(490, 454), Width = 250, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
+            txtSearch = new TextBox { Location = new Point(490, 454), Width = 254, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
             txtSearch.TextChanged += FilterChanged;
+
+            var lblRetention = new Label
+            {
+                Text = Utils.T("Keep:", "Giữ:"),
+                Location = new Point(756, 458),
+                AutoSize = true,
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right
+            };
+            cmbRetention = new ComboBox
+            {
+                Location = new Point(794, 454),
+                Width = 172,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right
+            };
+            cmbRetention.Items.AddRange(new object[]
+            {
+                new RetentionOption(0, Utils.T("Unlimited (keep all)", "Không giới hạn")),
+                new RetentionOption(7, Utils.T("Last 7 days", "7 ngày gần đây")),
+                new RetentionOption(30, Utils.T("Last 30 days", "30 ngày gần đây")),
+                new RetentionOption(90, Utils.T("Last 90 days", "90 ngày gần đây")),
+                new RetentionOption(180, Utils.T("Last 180 days", "180 ngày gần đây")),
+                new RetentionOption(365, Utils.T("Last 365 days", "365 ngày gần đây"))
+            });
+            cmbRetention.SelectedIndexChanged += (_, _) =>
+            {
+                if (LoadingSettings || cmbRetention.SelectedItem is not RetentionOption opt)
+                    return;
+                if (!Controller.EnsureUnlockedServer())
+                {
+                    SelectRetentionValue(ActiveConfig.Service.HistoryRetentionDays);
+                    return;
+                }
+                var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                confCopy.HistoryRetentionDays = opt.Days;
+                Controller.ApplyFirewallSettings(confCopy);
+            };
+
+            btnPruneOld = new Button
+            {
+                Text = Utils.T("Prune old now", "Dọn cũ ngay"),
+                Location = new Point(974, 453),
+                Size = new Size(134, 24),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnPruneOld.Click += (_, _) => PruneOldHistoryNow();
 
             lblStatus = new Label { Text = Utils.T("Total: 0", "Tổng: 0"), Location = new Point(12, 496), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
 
@@ -321,7 +400,7 @@ namespace pylorak.TinyWall
                 lblDay, cmbDay, btnNewerDay, btnOlderDay,
                 btnPrevPage, lblPageInfo, btnNextPage, lblTotalAll,
                 list, chkShowBlocked, chkShowClosed, chkShowInternet, chkShowLocal,
-                lblSearch, txtSearch, lblStatus,
+                lblSearch, txtSearch, lblRetention, cmbRetention, btnPruneOld, lblStatus,
                 btnStats, btnExportCsv, btnDeleteSelected, btnClearAll, btnRefresh, btnClose
             });
 
@@ -355,6 +434,7 @@ namespace pylorak.TinyWall
                 chkShowClosed.Checked = ActiveConfig.Controller.HistoryFormShowClosed;
                 chkShowInternet.Checked = ActiveConfig.Controller.HistoryFormShowInternet;
                 chkShowLocal.Checked = ActiveConfig.Controller.HistoryFormShowLocal;
+                SelectRetentionValue(ActiveConfig.Service.HistoryRetentionDays);
 
                 foreach (ColumnHeader col in list.Columns)
                 {
@@ -560,10 +640,15 @@ namespace pylorak.TinyWall
             btnNextPage.Enabled = !IsLoading && (CurrentSubPage + 1 < totalPages);
             btnRefresh.Enabled = !IsLoading;
 
+            long fileBytes = ConnectionHistoryStore.GetFileSizeBytes();
+            string sizeStr = fileBytes < 1024 ? $"{fileBytes} B"
+                : fileBytes < 1024 * 1024 ? $"{fileBytes / 1024.0:F1} KB"
+                : $"{fileBytes / (1024.0 * 1024.0):F2} MB";
+
             lblPageInfo.Text = Utils.T($"Page {curPage} / {totalPages}", $"Trang {curPage} / {totalPages}");
             lblTotalAll.Text = Utils.T(
-                $"Days: {dayCount:N0}   |   Total all days: {TotalAllCount:N0}",
-                $"Số ngày: {dayCount:N0}   |   Tổng tất cả: {TotalAllCount:N0}");
+                $"Days: {dayCount:N0}  |  Total: {TotalAllCount:N0}  |  File: {sizeStr}",
+                $"Số ngày: {dayCount:N0}  |  Tổng: {TotalAllCount:N0}  |  Tệp: {sizeStr}");
         }
 
         private void ApplyFilterAndSort()
@@ -598,9 +683,17 @@ namespace pylorak.TinyWall
             }
 
             filtered.Sort(CompareEntries);
-            FilteredEntries = filtered;
-            list.SelectedIndices.Clear();
-            list.VirtualListSize = FilteredEntries.Count;
+            list.BeginUpdate();
+            try
+            {
+                list.SelectedIndices.Clear();
+                FilteredEntries = filtered;
+                list.VirtualListSize = FilteredEntries.Count;
+            }
+            finally
+            {
+                list.EndUpdate();
+            }
             list.Invalidate();
             UpdateStatusLabel();
         }
@@ -667,6 +760,11 @@ namespace pylorak.TinyWall
 
         private void List_RetrieveVirtualItem(object? sender, RetrieveVirtualItemEventArgs e)
         {
+            if ((e.ItemIndex < 0) || (e.ItemIndex >= FilteredEntries.Count))
+            {
+                e.Item = new ListViewItem(string.Empty);
+                return;
+            }
             var entry = FilteredEntries[e.ItemIndex];
             var li = new ListViewItem(entry.Timestamp.ToString("yyyy/MM/dd HH:mm:ss", CultureInfo.InvariantCulture))
             {
@@ -756,6 +854,59 @@ namespace pylorak.TinyWall
             CsvExportHelper.ExportWithDialog(this, $"tinywall-history-{DateTime.Now:yyyyMMdd-HHmmss}.csv", headers, rows);
         }
 
+        private sealed class RetentionOption
+        {
+            internal int Days { get; }
+            private readonly string Label;
+            internal RetentionOption(int days, string label) { Days = days; Label = label; }
+            public override string ToString() => Label;
+        }
+
+        private void SelectRetentionValue(int days)
+        {
+            bool prev = LoadingSettings;
+            LoadingSettings = true;
+            try
+            {
+                for (int i = 0; i < cmbRetention.Items.Count; ++i)
+                {
+                    if (cmbRetention.Items[i] is RetentionOption opt && opt.Days == days)
+                    {
+                        cmbRetention.SelectedIndex = i;
+                        return;
+                    }
+                }
+                cmbRetention.SelectedIndex = 0;
+            }
+            finally
+            {
+                LoadingSettings = prev;
+            }
+        }
+
+        private void PruneOldHistoryNow()
+        {
+            if (!Controller.EnsureUnlockedServer())
+                return;
+
+            int days = (cmbRetention.SelectedItem is RetentionOption opt && opt.Days > 0) ? opt.Days : 30;
+            string confirm = Utils.T(
+                $"Delete all connection history entries older than {days} days?",
+                $"Xóa toàn bộ lịch sử kết nối cũ hơn {days} ngày gần đây?");
+            if (MessageBox.Show(this, confirm, Resources.Messages.TinyWall, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            var resp = GlobalInstances.Controller.PruneConnectionHistory(days);
+            if (resp == MessageType.DELETE_CONNECTION_HISTORY)
+            {
+                LoadHistory();
+            }
+            else
+            {
+                MessageBox.Show(this, Resources.Messages.OperationFailed, Resources.Messages.TinyWall, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void ClearAllHistory()
         {
             if (TotalAllCount == 0 && AllEntries.Count == 0)
@@ -801,6 +952,89 @@ namespace pylorak.TinyWall
                 Clipboard.SetDataObject(dataObject, true, 20, 100);
             }
             catch { }
+        }
+
+        private static bool TryParseRemoteIp(string text, out IPAddress? addr)
+        {
+            addr = null;
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+            if (!IPAddress.TryParse(text.Trim(), out IPAddress? parsed) || (parsed == null))
+                return false;
+            if (parsed.IsIPv4MappedToIPv6)
+                parsed = parsed.MapToIPv4();
+            if (IPAddress.IsLoopback(parsed) || parsed.Equals(IPAddress.Any) || parsed.Equals(IPAddress.IPv6Any))
+                return false;
+            addr = parsed;
+            return true;
+        }
+
+        private void OpenRuleBuilderForSelected()
+        {
+            if (list.SelectedIndices.Count != 1)
+                return;
+
+            var h = FilteredEntries[list.SelectedIndices[0]];
+            string pUpper = (h.Protocol ?? string.Empty).Trim().ToUpperInvariant();
+            Protocol proto = pUpper == "TCP" ? Protocol.TCP : (pUpper == "UDP" ? Protocol.UDP : Protocol.TcpUdp);
+            bool isInbound = string.Equals(h.Direction, "In", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(h.Direction, Resources.Messages.TrafficIn, StringComparison.OrdinalIgnoreCase);
+
+            TryParseRemoteIp(h.RemoteAddress, out IPAddress? rIp);
+            var logEntry = new FirewallLogEntry
+            {
+                Timestamp = h.Timestamp,
+                Event = FirewallLogEvent.ClassifyDrop,
+                AppPath = string.IsNullOrEmpty(h.AppPath) ? "System" : h.AppPath,
+                Protocol = proto,
+                Direction = isInbound ? RuleDirection.In : RuleDirection.Out,
+                LocalPort = h.LocalPort,
+                RemotePort = h.RemotePort,
+                RemoteIp = rIp?.GetAddressBytes()
+            };
+
+            Controller.OpenRuleBuilderForEntry(logEntry, this);
+        }
+
+        private void BlockSelectedRemoteIps()
+        {
+            var ips = new List<string>();
+            foreach (int idx in list.SelectedIndices)
+            {
+                if ((idx >= 0) && (idx < FilteredEntries.Count) && TryParseRemoteIp(FilteredEntries[idx].RemoteAddress, out IPAddress? ip) && (ip != null))
+                {
+                    string s = ip.ToString();
+                    if (!ips.Contains(s, StringComparer.OrdinalIgnoreCase))
+                        ips.Add(s);
+                }
+            }
+            if (ips.Count == 0)
+                return;
+
+            if (MessageBox.Show(
+                this,
+                Utils.T($"Add {ips.Count} IP(s) to Blocklist (In & Out)?\r\n{string.Join(", ", ips)}", $"Thêm {ips.Count} IP vào danh sách chặn (Vào & Ra)?\r\n{string.Join(", ", ips)}"),
+                Resources.Messages.TinyWall,
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            Controller.AddIpsToCustomBlocklist(ips);
+        }
+
+        private async System.Threading.Tasks.Task LookupSelectedIpInfoAsync()
+        {
+            if (list.SelectedIndices.Count != 1)
+                return;
+
+            if (!TryParseRemoteIp(FilteredEntries[list.SelectedIndices[0]].RemoteAddress, out IPAddress? ip) || (ip == null))
+                return;
+
+            string infoText = await IpInfoLookupHelper.LookupFormattedIpInfoAsync(ip);
+            if (!this.IsDisposed)
+                MessageBox.Show(this, infoText, Utils.T($"IP Info - {ip}", $"Thông tin IP - {ip}"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void OpenFirstSelectedFolder()

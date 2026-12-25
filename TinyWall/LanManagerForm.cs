@@ -102,6 +102,12 @@ namespace pylorak.TinyWall
             list.Columns.Add(Utils.T("Status", "Trạng thái"), 80);
             list.Columns.Add(Utils.T("Note", "Ghi chú"), 180);
             list.DoubleClick += (_, _) => EditSelected();
+            ListViewSortHelper.Attach(list, col => col switch
+            {
+                0 => SortColumnKind.IpAddress,
+                4 => SortColumnKind.Numeric,
+                _ => SortColumnKind.Text
+            });
             list.KeyDown += (_, e) =>
             {
                 if (e.KeyCode == Keys.Delete)

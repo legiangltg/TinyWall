@@ -45,6 +45,7 @@ namespace pylorak.TinyWall
 
         private readonly CheckBox chkNotifyBlockedApp;
         private readonly CheckBox chkNotifyBlockedInbound;
+        private readonly CheckBox chkSuppressFullscreenPopups;
         private readonly CheckBox chkEnableHashGuard;
 
         internal SettingsForm(ServerConfiguration service, ControllerSettings controller)
@@ -194,10 +195,19 @@ namespace pylorak.TinyWall
             };
             tabPage1.Controls.Add(chkNotifyBlockedInbound);
 
+            chkSuppressFullscreenPopups = new CheckBox
+            {
+                Text = Utils.T("Suppress popup alerts when fullscreen / gaming", "Tạm hoãn popup nhắc khi đang Toàn màn hình / Gaming"),
+                Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 144),
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            tabPage1.Controls.Add(chkSuppressFullscreenPopups);
+
             chkEnableHashGuard = new CheckBox
             {
                 Text = Utils.T("Executable Hash Guard (Block In & Out on change)", "Hash Guard (Chặn Vào & Ra nếu tệp thực thi đổi)"),
-                Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 144),
+                Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 170),
                 AutoSize = true,
                 UseVisualStyleBackColor = true
             };
@@ -294,6 +304,7 @@ namespace pylorak.TinyWall
                 // Fill Machine Settings tab
                 chkNotifyBlockedApp.Checked = TmpConfig.Controller.NotifyOnBlockedApp;
                 chkNotifyBlockedInbound.Checked = TmpConfig.Controller.NotifyOnBlockedInbound;
+                chkSuppressFullscreenPopups.Checked = TmpConfig.Controller.SuppressPopupsInFullscreen;
                 chkDisplayOffBlock.Checked = TmpConfig.Service.ActiveProfile.DisplayOffBlock;
                 chkLockHostsFile.Checked = TmpConfig.Service.LockHostsFile;
                 chkHostsBlocklist.Checked = TmpConfig.Service.Blocklists.EnableHostsBlocklist;
@@ -400,6 +411,7 @@ namespace pylorak.TinyWall
             }
 
             Color deletedRowBackColor = (DarkMode != null) && DarkMode.IsDarkMode ? Color.Black : Color.LightGray;
+            Color disabledRowBackColor = (DarkMode != null) && DarkMode.IsDarkMode ? Color.FromArgb(46, 46, 46) : Color.FromArgb(234, 234, 234);
             Color blockedRowBackColor = (DarkMode != null) && DarkMode.IsDarkMode ? Color.IndianRed : Color.LightPink;
 
             var li = new ListViewItem() { Tag = ex };
@@ -408,27 +420,29 @@ namespace pylorak.TinyWall
             var srvSubj = ex.Subject as ServiceSubject;
             var uwpSubj = ex.Subject as AppContainerSubject;
 
+            string disabledSuffix = ex.Disabled ? Utils.T(" [Disabled]", " [Đang tắt]") : string.Empty;
+
             switch (ex.Subject.SubjectType)
             {
                 case SubjectType.Executable:
                     li.Text = exeSubj!.ExecutableName;
-                    li.SubItems.Add(Resources.Messages.SubjectTypeExecutable);
+                    li.SubItems.Add(Resources.Messages.SubjectTypeExecutable + disabledSuffix);
                     li.SubItems.Add(exeSubj.ExecutablePath);
                     break;
                 case SubjectType.Service:
                     li.Text = srvSubj!.ServiceName;
-                    li.SubItems.Add(Resources.Messages.SubjectTypeService);
+                    li.SubItems.Add(Resources.Messages.SubjectTypeService + disabledSuffix);
                     li.SubItems.Add(srvSubj.ExecutablePath);
                     break;
                 case SubjectType.Global:
                     li.Text = Resources.Messages.AllApplications;
-                    li.SubItems.Add(Resources.Messages.SubjectTypeGlobal);
+                    li.SubItems.Add(Resources.Messages.SubjectTypeGlobal + disabledSuffix);
                     li.SubItems.Add(string.Empty);
                     li.ImageIndex = IconList.Images.IndexOfKey("window");
                     break;
                 case SubjectType.AppContainer:
                     li.Text = uwpSubj!.DisplayName;
-                    li.SubItems.Add(Resources.Messages.SubjectTypeUwpApp);
+                    li.SubItems.Add(Resources.Messages.SubjectTypeUwpApp + disabledSuffix);
                     li.SubItems.Add(uwpSubj.PublisherId + ", " + uwpSubj.Publisher);
                     li.ImageIndex = GetCachedIconIndex(li, IconScanner.TemporaryIconIdx[1]);
                     break;
@@ -439,7 +453,11 @@ namespace pylorak.TinyWall
 
             bool isBlockedRule = (ex.Policy.PolicyType == PolicyType.HardBlock)
                 || (ex.Policy is RuleListPolicy rp && rp.Rules.Count > 0 && rp.Rules.TrueForAll(r => r.Action == RuleAction.Block));
-            if (isBlockedRule)
+            if (ex.Disabled)
+            {
+                li.BackColor = disabledRowBackColor;
+            }
+            else if (isBlockedRule)
             {
                 li.BackColor = blockedRowBackColor;
             }
@@ -512,6 +530,7 @@ namespace pylorak.TinyWall
 
             TmpConfig.Controller.NotifyOnBlockedApp = chkNotifyBlockedApp.Checked;
             TmpConfig.Controller.NotifyOnBlockedInbound = chkNotifyBlockedInbound.Checked;
+            TmpConfig.Controller.SuppressPopupsInFullscreen = chkSuppressFullscreenPopups.Checked;
             TmpConfig.Controller.AskForExceptionDetails = chkAskForExceptionDetails.Checked;
             TmpConfig.Controller.EnableGlobalHotkeys = chkEnableHotkeys.Checked;
             TmpConfig.Service.AutoUpdateCheck = chkAutoUpdateCheck.Checked;
@@ -582,8 +601,19 @@ namespace pylorak.TinyWall
             FirewallExceptionV3 oldEx = (FirewallExceptionV3)li.Tag;
             FirewallExceptionV3 newEx = Utils.DeepClone(oldEx);
             newEx.RegenerateId();
-            using (var f = new ApplicationExceptionForm(newEx, true))
+            if (newEx.Policy.PolicyType == PolicyType.RuleList)
             {
+                using var rf = new RuleListEditorForm(newEx, true);
+                if (rf.ShowDialog(this) == System.Windows.Forms.DialogResult.OK)
+                {
+                    TmpConfig.Service.ActiveProfile.AppExceptions.Remove(oldEx);
+                    TmpConfig.Service.ActiveProfile.AddExceptions(new[] { rf.EditedException });
+                    RebuildExceptionsList();
+                }
+            }
+            else
+            {
+                using var f = new ApplicationExceptionForm(newEx, true);
                 if (f.ShowDialog(this) == System.Windows.Forms.DialogResult.OK)
                 {
                     // Remove old rule

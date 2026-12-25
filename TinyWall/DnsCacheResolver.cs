@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace pylorak.TinyWall
 {
@@ -133,6 +137,74 @@ namespace pylorak.TinyWall
                 {
                     try { DnsRecordListFree(recHead, DnsFreeRecordList); } catch { }
                 }
+            }
+        }
+    }
+
+    internal static class IpInfoLookupHelper
+    {
+        private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(5) };
+
+        internal static async Task<string> LookupFormattedIpInfoAsync(IPAddress ip)
+        {
+            if (ip.IsIPv4MappedToIPv6)
+                ip = ip.MapToIPv4();
+
+            var fwdMap = DnsCacheResolver.SnapshotIpToDomainMap();
+            fwdMap.TryGetValue(ip.ToString(), out string? fwdDomain);
+            string rdns = string.Empty;
+            try
+            {
+                var entry = await Dns.GetHostEntryAsync(ip.ToString());
+                rdns = entry.HostName ?? string.Empty;
+            }
+            catch { }
+
+            string noneText = Utils.T("(none)", "(không có)");
+            string fwdLine = $"{Utils.T("Forward DNS (Cache)", "DNS xuôi (Bộ nhớ đệm)")}: {(string.IsNullOrEmpty(fwdDomain) ? noneText : fwdDomain)}";
+            string rdnsLine = $"{Utils.T("Reverse DNS", "DNS ngược")}: {(string.IsNullOrEmpty(rdns) ? noneText : rdns)}";
+
+            try
+            {
+                using var resp = await HttpClient.GetAsync($"https://ipwho.is/{Uri.EscapeDataString(ip.ToString())}");
+                string json = await resp.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                bool ok = !root.TryGetProperty("success", out var succProp) || succProp.GetBoolean();
+                if (!ok)
+                {
+                    string msg = root.TryGetProperty("message", out var msgP)
+                        ? (msgP.GetString() ?? Utils.T("Reserved / Private IP", "IP nội bộ / dành riêng"))
+                        : Utils.T("Lookup unavailable", "Không thể tra cứu");
+                    return $"IP: {ip}\r\n{fwdLine}\r\n{rdnsLine}\r\n{Utils.T("Details", "Chi tiết")}: {msg}";
+                }
+
+                string country = root.TryGetProperty("country", out var cP) ? (cP.GetString() ?? string.Empty) : string.Empty;
+                string region = root.TryGetProperty("region", out var rP) ? (rP.GetString() ?? string.Empty) : string.Empty;
+                string city = root.TryGetProperty("city", out var ciP) ? (ciP.GetString() ?? string.Empty) : string.Empty;
+                string isp = string.Empty;
+                string org = string.Empty;
+                string asn = string.Empty;
+                if (root.TryGetProperty("connection", out var connP) && (connP.ValueKind == JsonValueKind.Object))
+                {
+                    if (connP.TryGetProperty("isp", out var ispP)) isp = ispP.GetString() ?? string.Empty;
+                    if (connP.TryGetProperty("org", out var orgP)) org = orgP.GetString() ?? string.Empty;
+                    if (connP.TryGetProperty("asn", out var asnP)) asn = asnP.ToString();
+                }
+
+                return
+                    $"{Utils.T("IP Address", "Địa chỉ IP")}: {ip}\r\n" +
+                    $"{fwdLine}\r\n" +
+                    $"{rdnsLine}\r\n" +
+                    $"{Utils.T("Location", "Vị trí")}: {string.Join(", ", new[] { city, region, country }.Where(s => !string.IsNullOrWhiteSpace(s)))}\r\n" +
+                    $"ISP: {isp}\r\n" +
+                    $"{Utils.T("Organization", "Tổ chức")}: {org}\r\n" +
+                    $"ASN: {asn}";
+            }
+            catch (Exception ex)
+            {
+                return $"IP: {ip}\r\n{fwdLine}\r\n{rdnsLine}\r\n{Utils.T("Geo/WHOIS lookup failed", "Tra cứu Geo/WHOIS thất bại")}: {ex.Message}";
             }
         }
     }
