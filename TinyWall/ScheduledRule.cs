@@ -41,6 +41,12 @@ namespace pylorak.TinyWall
         public ScheduleAction Action { get; set; } = ScheduleAction.Block;
 
         [DataMember(EmitDefaultValue = false)]
+        public RuleDirection Direction { get; set; } = RuleDirection.InOut;
+
+        public RuleDirection EffectiveDirection =>
+            (Direction == RuleDirection.In || Direction == RuleDirection.Out) ? Direction : RuleDirection.InOut;
+
+        [DataMember(EmitDefaultValue = false)]
         public ScheduleKind Kind { get; set; } = ScheduleKind.OnceRange;
 
         [DataMember(EmitDefaultValue = false)]
@@ -217,6 +223,13 @@ namespace pylorak.TinyWall
             if (sec < 0) return 0;
             if (sec > 86399) return 86399;
             return sec;
+        }
+
+        [OnDeserialized]
+        private void OnDeserialized(StreamingContext sc)
+        {
+            if (Direction == RuleDirection.Invalid)
+                Direction = RuleDirection.InOut;
         }
 
         public JsonTypeInfo<ScheduledRule> GetJsonTypeInfo()

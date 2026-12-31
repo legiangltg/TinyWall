@@ -1,4 +1,4 @@
-﻿using DarkModeForms;
+using DarkModeForms;
 using pylorak.Windows;
 using System;
 using System.Collections.Generic;
@@ -14,11 +14,38 @@ namespace pylorak.TinyWall
         private readonly DarkModeCS? DarkMode;
         private readonly WmPaintFilter? ListRepaintFilter;
         private readonly AsyncIconScanner IconScanner;
+        private readonly List<ListViewItem> AllItems = new();
+        private readonly TextBox txtSearch;
 
         public UwpPackagesForm(bool multiSelect)
         {
             InitializeComponent();
             Utils.SetRightToLeft(this);
+
+            int searchBarBottom = 38;
+            int deltaY = Math.Max(0, searchBarBottom - listView.Top);
+            if (deltaY > 0)
+            {
+                listView.Top += deltaY;
+                listView.Height = Math.Max(120, listView.Height - deltaY);
+            }
+
+            var lblSearch = new Label
+            {
+                Text = Utils.T("Filter:", "Tìm:"),
+                Location = new Point(listView.Left, 12),
+                AutoSize = true
+            };
+            txtSearch = new TextBox
+            {
+                Location = new Point(listView.Left + 46, 9),
+                Width = Math.Max(160, listView.Width - 46),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            txtSearch.TextChanged += (_, _) => PopulateFilteredPackages();
+            this.Controls.Add(lblSearch);
+            this.Controls.Add(txtSearch);
+
             if (Utils.IsDarkModeActive(ActiveConfig.Controller))
             {
                 this.DarkMode = new(this, false) { ColorMode = DarkModeCS.DisplayMode.DarkMode };
@@ -114,10 +141,29 @@ namespace pylorak.TinyWall
                 itemColl.Add(li);
             }
 
-            listView.BeginUpdate();
-            listView.Items.AddRange(itemColl.ToArray());
-            listView.EndUpdate();
+            AllItems.Clear();
+            AllItems.AddRange(itemColl);
+            PopulateFilteredPackages();
             IconScanner.Rescan(itemColl, listView, IconList);
+        }
+
+        private void PopulateFilteredPackages()
+        {
+            string q = (txtSearch.Text ?? string.Empty).Trim();
+            listView.BeginUpdate();
+            listView.Items.Clear();
+            foreach (var li in AllItems)
+            {
+                if (string.IsNullOrEmpty(q)
+                    || (li.Text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                    || (li.SubItems.Count > 1 && li.SubItems[1].Text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                    || (!string.IsNullOrEmpty(li.ToolTipText) && li.ToolTipText.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0))
+                {
+                    listView.Items.Add(li);
+                }
+            }
+            listView.EndUpdate();
+            btnOK.Enabled = listView.SelectedItems.Count > 0;
         }
 
         private void listView_ColumnClick(object sender, ColumnClickEventArgs e)

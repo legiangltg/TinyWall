@@ -12,6 +12,7 @@ namespace pylorak.TinyWall
         private readonly Button btnBrowseTarget;
         private readonly CheckBox chkEnabled;
         private readonly ComboBox cmbAction;
+        private readonly ComboBox cmbDirection;
         private readonly ComboBox cmbOutside;
         private readonly RadioButton rbOnce;
         private readonly RadioButton rbRecurring;
@@ -34,6 +35,7 @@ namespace pylorak.TinyWall
                     Enabled = rule.Enabled,
                     Subject = InvalidSubject.Instance,
                     Action = rule.Action,
+                    Direction = rule.EffectiveDirection,
                     Kind = rule.Kind,
                     OutsideBehavior = rule.OutsideBehavior,
                     StartDateTime = rule.StartDateTime,
@@ -44,13 +46,13 @@ namespace pylorak.TinyWall
                 }
                 : Utils.DeepClone(rule);
 
-            this.Text = Utils.T("Schedule Block / Unblock (In & Out) - TinyWall", "Lên lịch Chặn / Mở chặn (Vào & Ra) - TinyWall");
+            this.Text = Utils.T("Schedule Block / Unblock (Inbound / Outbound) - TinyWall", "Lên lịch Chặn / Mở chặn (Chiều Vào / Ra) - TinyWall");
             this.Icon = Resources.Icons.firewall;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
             this.StartPosition = FormStartPosition.CenterParent;
-            this.ClientSize = new Size(520, 395);
+            this.ClientSize = new Size(520, 427);
             Utils.SetRightToLeft(this);
 
             int y = 14;
@@ -90,10 +92,31 @@ namespace pylorak.TinyWall
             };
             cmbAction.Items.AddRange(new object[]
             {
-                Utils.T("Block In & Out (deny all network access)", "Chặn Vào & Ra (cấm mọi truy cập mạng)"),
-                Utils.T("Unblock In & Out (allow TCP/UDP network access)", "Mở chặn Vào & Ra (cho phép truy cập mạng TCP/UDP)")
+                Utils.T("Block (deny network access)", "Chặn (cấm truy cập mạng)"),
+                Utils.T("Unblock (allow TCP/UDP network access)", "Mở chặn (cho phép truy cập mạng TCP/UDP)")
             });
             cmbAction.SelectedIndex = (Rule.Action == ScheduleAction.Unblock) ? 1 : 0;
+
+            y += 32;
+            var lblDirection = new Label { Text = Utils.T("Direction:", "Chiều áp dụng:"), Location = new Point(14, y + 3), AutoSize = true };
+            cmbDirection = new ComboBox
+            {
+                Location = new Point(120, y),
+                Width = 384,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cmbDirection.Items.AddRange(new object[]
+            {
+                Utils.T("⬍ Both Directions (Inbound & Outbound)", "⬍ Cả 2 chiều (Chiều Vào & Chiều Ra)"),
+                Utils.T("⬇ Inbound Only (IN)", "⬇ Chỉ Chiều Vào (Inbound)"),
+                Utils.T("⬆ Outbound Only (OUT)", "⬆ Chỉ Chiều Ra (Outbound)")
+            });
+            cmbDirection.SelectedIndex = Rule.EffectiveDirection switch
+            {
+                RuleDirection.In => 1,
+                RuleDirection.Out => 2,
+                _ => 0
+            };
 
             y += 32;
             var lblOutside = new Label { Text = Utils.T("Outside schedule:", "Ngoài khung giờ:"), Location = new Point(14, y + 3), AutoSize = true };
@@ -106,7 +129,7 @@ namespace pylorak.TinyWall
             cmbOutside.Items.AddRange(new object[]
             {
                 Utils.T("Revert (remove scheduled rule)", "Hoàn tác (gỡ quy tắc lịch trình)"),
-                Utils.T("Opposite action (Unblock <-> Block In & Out)", "Đảo ngược (Mở chặn <-> Chặn Vào & Ra)")
+                Utils.T("Opposite action (Unblock <-> Block)", "Đảo ngược (Mở chặn <-> Chặn)")
             });
             cmbOutside.SelectedIndex = (Rule.OutsideBehavior == ScheduleOutsideBehavior.Opposite) ? 1 : 0;
 
@@ -215,7 +238,7 @@ namespace pylorak.TinyWall
             btnOk = new Button
             {
                 Text = Utils.T("OK", "Đồng ý"),
-                Location = new Point(332, 355),
+                Location = new Point(332, 387),
                 Size = new Size(82, 28),
                 Image = GlobalInstances.ApplyBtnIcon,
                 TextImageRelation = TextImageRelation.ImageBeforeText
@@ -226,7 +249,7 @@ namespace pylorak.TinyWall
             {
                 Text = Utils.T("Cancel", "Hủy"),
                 DialogResult = DialogResult.Cancel,
-                Location = new Point(422, 355),
+                Location = new Point(422, 387),
                 Size = new Size(82, 28),
                 Image = GlobalInstances.CancelBtnIcon,
                 TextImageRelation = TextImageRelation.ImageBeforeText
@@ -237,7 +260,7 @@ namespace pylorak.TinyWall
             this.Controls.AddRange(new Control[]
             {
                 lblTarget, txtTarget, btnBrowseTarget,
-                chkEnabled, lblAction, cmbAction, lblOutside, cmbOutside,
+                chkEnabled, lblAction, cmbAction, lblDirection, cmbDirection, lblOutside, cmbOutside,
                 grpOnce, btnOk, btnCancel
             });
 
@@ -290,6 +313,12 @@ namespace pylorak.TinyWall
 
             Rule.Enabled = chkEnabled.Checked;
             Rule.Action = (cmbAction.SelectedIndex == 1) ? ScheduleAction.Unblock : ScheduleAction.Block;
+            Rule.Direction = cmbDirection.SelectedIndex switch
+            {
+                1 => RuleDirection.In,
+                2 => RuleDirection.Out,
+                _ => RuleDirection.InOut
+            };
             Rule.OutsideBehavior = (cmbOutside.SelectedIndex == 1) ? ScheduleOutsideBehavior.Opposite : ScheduleOutsideBehavior.Revert;
 
             if (rbOnce.Checked)

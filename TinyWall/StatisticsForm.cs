@@ -26,6 +26,7 @@ namespace pylorak.TinyWall
         private readonly WmPaintFilter? FilterBandwidth;
 
         private readonly ComboBox cmbRange;
+        private readonly ComboBox cmbDirectionFilter;
         private readonly Label lblSummary;
         private readonly TabControl tabs;
         private readonly ListView listBlockedApps;
@@ -36,6 +37,8 @@ namespace pylorak.TinyWall
         private readonly System.Windows.Forms.Timer liveBandwidthTimer;
         private bool bandwidthMenuOpen;
         private string lastHistorySummaryPrefix = string.Empty;
+        private List<ConnectionHistoryEntry> LastHistory = new();
+        private DateTime LastCutoff = DateTime.MinValue;
 
         private int LoadGeneration;
 
@@ -66,10 +69,30 @@ namespace pylorak.TinyWall
             cmbRange.SelectedIndex = 0;
             cmbRange.SelectedIndexChanged += (_, _) => _ = LoadAndRenderAsync();
 
+            var lblDir = new Label { Text = Utils.T("Dir:", "Chiều:"), Location = new Point(Utils.IsVietnameseUi ? 282 : 220, 14), AutoSize = true };
+            cmbDirectionFilter = new ComboBox
+            {
+                Location = new Point(Utils.IsVietnameseUi ? 326 : 254, 10),
+                Width = 152,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cmbDirectionFilter.Items.AddRange(new object[]
+            {
+                Utils.T("All directions", "Tất cả chiều"),
+                Utils.T("⬇ Inbound (IN)", "⬇ Chiều Vào (IN)"),
+                Utils.T("⬆ Outbound (OUT)", "⬆ Chiều Ra (OUT)")
+            });
+            cmbDirectionFilter.SelectedIndex = 0;
+            cmbDirectionFilter.SelectedIndexChanged += (_, _) =>
+            {
+                if (LastHistory.Count > 0)
+                    RebuildStats(LastHistory, LastCutoff);
+            };
+
             lblSummary = new Label
             {
-                Location = new Point(Utils.IsVietnameseUi ? 286 : 226, 14),
-                Size = new Size(Utils.IsVietnameseUi ? 622 : 682, 20),
+                Location = new Point(Utils.IsVietnameseUi ? 486 : 414, 14),
+                Size = new Size(Utils.IsVietnameseUi ? 422 : 494, 20),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 AutoEllipsis = true
             };
@@ -82,37 +105,44 @@ namespace pylorak.TinyWall
             };
 
             listBlockedApps = CreateStyledListView(isIpCol0: false);
-            listBlockedApps.Columns.Add(Utils.T("Application", "Ứng dụng"), 210);
-            listBlockedApps.Columns.Add(Utils.T("Blocked Count", "Số lần chặn"), 110);
-            listBlockedApps.Columns.Add(Utils.T("Last Blocked", "Chặn lần cuối"), 145);
-            listBlockedApps.Columns.Add(Utils.T("Primary Reason", "Lý do chính"), 160);
-            listBlockedApps.Columns.Add(Utils.T("Path", "Đường dẫn"), 250);
+            listBlockedApps.Columns.Add(Utils.T("Application", "Ứng dụng"), 185);
+            listBlockedApps.Columns.Add(Utils.T("Total", "Tổng chặn"), 85);
+            listBlockedApps.Columns.Add(Utils.T("⬇ Inbound", "⬇ Chiều Vào"), 95);
+            listBlockedApps.Columns.Add(Utils.T("⬆ Outbound", "⬆ Chiều Ra"), 95);
+            listBlockedApps.Columns.Add(Utils.T("Last Blocked", "Chặn lần cuối"), 135);
+            listBlockedApps.Columns.Add(Utils.T("Primary Reason", "Lý do chính"), 145);
+            listBlockedApps.Columns.Add(Utils.T("Path", "Đường dẫn"), 230);
 
             var ctxApps = new ContextMenuStrip();
-            var mnuAppHardBlock = new ToolStripMenuItem(Utils.T("Hard Block App (In & Out)", "Chặn cứng App (Vào & Ra)"), Resources.Icons.shield_red_small.ToBitmap(), (_, _) => HardBlockSelectedAppFromStats());
+            var mnuAppAllowOut = new ToolStripMenuItem(Utils.T("⬆ Allow App Outbound Only (OUT)", "⬆ Mở App Chỉ Chiều Ra (OUT)"), GlobalInstances.ApplyBtnIcon, (_, _) => ApplyAppActionFromList(listBlockedApps, 6, allow: true, RuleDirection.Out));
+            var mnuAppAllowIn = new ToolStripMenuItem(Utils.T("⬇ Allow App Inbound Only (IN)", "⬇ Mở App Chỉ Chiều Vào (IN)"), GlobalInstances.ApplyBtnIcon, (_, _) => ApplyAppActionFromList(listBlockedApps, 6, allow: true, RuleDirection.In));
+            var mnuAppBlockOut = new ToolStripMenuItem(Utils.T("⬆ Block App Outbound Only (OUT)", "⬆ Chặn App Chỉ Chiều Ra (OUT)"), Resources.Icons.remove, (_, _) => ApplyAppActionFromList(listBlockedApps, 6, allow: false, RuleDirection.Out));
+            var mnuAppBlockIn = new ToolStripMenuItem(Utils.T("⬇ Block App Inbound Only (IN)", "⬇ Chặn App Chỉ Chiều Vào (IN)"), Resources.Icons.remove, (_, _) => ApplyAppActionFromList(listBlockedApps, 6, allow: false, RuleDirection.In));
+            var mnuAppHardBlock = new ToolStripMenuItem(Utils.T("⬍ Hard Block App (In & Out)", "⬍ Chặn cứng App (Vào & Ra)"), Resources.Icons.shield_red_small.ToBitmap(), (_, _) => ApplyAppActionFromList(listBlockedApps, 6, allow: false, RuleDirection.InOut));
             var mnuAppOpenMgr = new ToolStripMenuItem(Utils.T("Rules && Block Manager...", "Mở Quản lý Quy tắc & Chặn..."), GlobalInstances.ModifyBtnIcon, (_, _) => Controller.ShowBlockedManager(0));
-            var mnuAppCopyPath = new ToolStripMenuItem(Utils.T("Copy Path", "Sao chép đường dẫn"), Resources.Icons.copy, (_, _) => CopySelectedSubItem(listBlockedApps, 4));
-            ctxApps.Items.AddRange(new ToolStripItem[] { mnuAppHardBlock, mnuAppOpenMgr, mnuAppCopyPath });
+            var mnuAppCopyPath = new ToolStripMenuItem(Utils.T("Copy Path", "Sao chép đường dẫn"), Resources.Icons.copy, (_, _) => CopySelectedSubItem(listBlockedApps, 6));
+            ctxApps.Items.AddRange(new ToolStripItem[] { mnuAppAllowOut, mnuAppAllowIn, mnuAppBlockOut, mnuAppBlockIn, mnuAppHardBlock, new ToolStripSeparator(), mnuAppOpenMgr, mnuAppCopyPath });
             ctxApps.Opening += (_, _) =>
             {
                 bool hasValidPath = (listBlockedApps.SelectedItems.Count == 1)
-                    && File.Exists(listBlockedApps.SelectedItems[0].SubItems[4].Text);
-                mnuAppHardBlock.Enabled = hasValidPath;
+                    && File.Exists(listBlockedApps.SelectedItems[0].SubItems[6].Text);
+                mnuAppAllowOut.Enabled = mnuAppAllowIn.Enabled = mnuAppBlockOut.Enabled = mnuAppBlockIn.Enabled = mnuAppHardBlock.Enabled = hasValidPath;
                 mnuAppCopyPath.Enabled = listBlockedApps.SelectedItems.Count == 1;
             };
             listBlockedApps.ContextMenuStrip = ctxApps;
 
             listTargets = CreateStyledListView(isIpCol0: true);
-            listTargets.Columns.Add(Utils.T("Remote IP", "IP đích"), 150);
-            listTargets.Columns.Add(Utils.T("Domain / Host", "Tên miền / Host"), 210);
-            listTargets.Columns.Add(Utils.T("Network", "Mạng"), 90);
-            listTargets.Columns.Add(Utils.T("Blocked", "Đã chặn"), 90);
-            listTargets.Columns.Add(Utils.T("Closed", "Đã đóng"), 90);
-            listTargets.Columns.Add(Utils.T("Total Events", "Tổng sự kiện"), 100);
-            listTargets.Columns.Add(Utils.T("Last Seen", "Thấy lần cuối"), 145);
+            listTargets.Columns.Add(Utils.T("Remote IP", "IP đích"), 135);
+            listTargets.Columns.Add(Utils.T("Domain / Host", "Tên miền / Host"), 185);
+            listTargets.Columns.Add(Utils.T("Network", "Mạng"), 80);
+            listTargets.Columns.Add(Utils.T("Blocked", "Tổng chặn"), 80);
+            listTargets.Columns.Add(Utils.T("⬇ In", "⬇ Vào"), 68);
+            listTargets.Columns.Add(Utils.T("⬆ Out", "⬆ Ra"), 68);
+            listTargets.Columns.Add(Utils.T("Closed", "Đã đóng"), 75);
+            listTargets.Columns.Add(Utils.T("Last Seen", "Thấy lần cuối"), 135);
 
             var ctxTargets = new ContextMenuStrip();
-            var mnuTargetBlockIp = new ToolStripMenuItem(Utils.T("Block IP (In & Out)...", "Chặn IP (Vào & Ra)..."), Resources.Icons.remove, (_, _) => BlockSelectedTargetIp());
+            var mnuTargetBlockIp = new ToolStripMenuItem(Utils.T("Block IP (Choose In / Out / Both)...", "Chặn IP (Chọn Vào / Ra / Cả 2)..."), Resources.Icons.remove, (_, _) => BlockSelectedTargetIp());
             var mnuTargetLookup = new ToolStripMenuItem(Utils.T("Lookup IP Info (Geo / ISP)...", "Tra cứu thông tin IP (Vị trí / ISP)..."), Resources.Icons.info, async (_, _) => await LookupSelectedTargetIpAsync());
             var mnuTargetCopyIp = new ToolStripMenuItem(Utils.T("Copy IP", "Sao chép IP"), Resources.Icons.copy, (_, _) => CopySelectedSubItem(listTargets, 0));
             ctxTargets.Items.AddRange(new ToolStripItem[] { mnuTargetBlockIp, mnuTargetLookup, mnuTargetCopyIp });
@@ -126,11 +156,13 @@ namespace pylorak.TinyWall
             listTargets.ContextMenuStrip = ctxTargets;
 
             listDaily = CreateStyledListView(isIpCol0: false);
-            listDaily.Columns.Add(Utils.T("Date", "Ngày"), 140);
-            listDaily.Columns.Add(Utils.T("Blocked (Internet)", "Chặn (Internet)"), 140);
-            listDaily.Columns.Add(Utils.T("Blocked (Local)", "Chặn (Nội bộ)"), 130);
-            listDaily.Columns.Add(Utils.T("Closed (TCP)", "Đã đóng (TCP)"), 130);
-            listDaily.Columns.Add(Utils.T("Total Events", "Tổng sự kiện"), 130);
+            listDaily.Columns.Add(Utils.T("Date", "Ngày"), 115);
+            listDaily.Columns.Add(Utils.T("⬇ Inbound Blocked", "⬇ Chặn Chiều Vào"), 125);
+            listDaily.Columns.Add(Utils.T("⬆ Outbound Blocked", "⬆ Chặn Chiều Ra"), 125);
+            listDaily.Columns.Add(Utils.T("Blocked (Internet)", "Chặn (Internet)"), 115);
+            listDaily.Columns.Add(Utils.T("Blocked (Local)", "Chặn (Nội bộ)"), 110);
+            listDaily.Columns.Add(Utils.T("Closed (TCP)", "Đã đóng (TCP)"), 110);
+            listDaily.Columns.Add(Utils.T("Total Events", "Tổng sự kiện"), 105);
 
             listActive = CreateStyledListView(isIpCol0: false);
             listActive.Columns.Add(Utils.T("Process / App", "Tiến trình / Ứng dụng"), 220);
@@ -149,16 +181,20 @@ namespace pylorak.TinyWall
             listAppBandwidth.Columns.Add(Utils.T("Path", "Đường dẫn"), 240);
 
             var ctxBandwidth = new ContextMenuStrip();
-            var mnuBwHardBlock = new ToolStripMenuItem(Utils.T("Hard Block App (In & Out)", "Chặn cứng App (Vào & Ra)"), Resources.Icons.shield_red_small.ToBitmap(), (_, _) => HardBlockSelectedBandwidthApp());
+            var mnuBwAllowOut = new ToolStripMenuItem(Utils.T("⬆ Allow App Outbound Only (OUT)", "⬆ Mở App Chỉ Chiều Ra (OUT)"), GlobalInstances.ApplyBtnIcon, (_, _) => ApplyAppActionFromList(listAppBandwidth, 6, allow: true, RuleDirection.Out));
+            var mnuBwAllowIn = new ToolStripMenuItem(Utils.T("⬇ Allow App Inbound Only (IN)", "⬇ Mở App Chỉ Chiều Vào (IN)"), GlobalInstances.ApplyBtnIcon, (_, _) => ApplyAppActionFromList(listAppBandwidth, 6, allow: true, RuleDirection.In));
+            var mnuBwBlockOut = new ToolStripMenuItem(Utils.T("⬆ Block App Outbound Only (OUT)", "⬆ Chặn App Chỉ Chiều Ra (OUT)"), Resources.Icons.remove, (_, _) => ApplyAppActionFromList(listAppBandwidth, 6, allow: false, RuleDirection.Out));
+            var mnuBwBlockIn = new ToolStripMenuItem(Utils.T("⬇ Block App Inbound Only (IN)", "⬇ Chặn App Chỉ Chiều Vào (IN)"), Resources.Icons.remove, (_, _) => ApplyAppActionFromList(listAppBandwidth, 6, allow: false, RuleDirection.In));
+            var mnuBwHardBlock = new ToolStripMenuItem(Utils.T("⬍ Hard Block App (In & Out)", "⬍ Chặn cứng App (Vào & Ra)"), Resources.Icons.shield_red_small.ToBitmap(), (_, _) => ApplyAppActionFromList(listAppBandwidth, 6, allow: false, RuleDirection.InOut));
             var mnuBwOpenMgr = new ToolStripMenuItem(Utils.T("Rules && Block Manager...", "Mở Quản lý Quy tắc & Chặn..."), GlobalInstances.ModifyBtnIcon, (_, _) => Controller.ShowBlockedManager(0));
             var mnuBwCopyPath = new ToolStripMenuItem(Utils.T("Copy Path", "Sao chép đường dẫn"), Resources.Icons.copy, (_, _) => CopySelectedSubItem(listAppBandwidth, 6));
-            ctxBandwidth.Items.AddRange(new ToolStripItem[] { mnuBwHardBlock, mnuBwOpenMgr, mnuBwCopyPath });
+            ctxBandwidth.Items.AddRange(new ToolStripItem[] { mnuBwAllowOut, mnuBwAllowIn, mnuBwBlockOut, mnuBwBlockIn, mnuBwHardBlock, new ToolStripSeparator(), mnuBwOpenMgr, mnuBwCopyPath });
             ctxBandwidth.Opening += (_, _) =>
             {
                 bandwidthMenuOpen = true;
                 bool hasFile = (listAppBandwidth.SelectedItems.Count == 1)
                     && File.Exists(listAppBandwidth.SelectedItems[0].SubItems[6].Text);
-                mnuBwHardBlock.Enabled = hasFile;
+                mnuBwAllowOut.Enabled = mnuBwAllowIn.Enabled = mnuBwBlockOut.Enabled = mnuBwBlockIn.Enabled = mnuBwHardBlock.Enabled = hasFile;
                 mnuBwCopyPath.Enabled = (listAppBandwidth.SelectedItems.Count == 1)
                     && !string.IsNullOrEmpty(listAppBandwidth.SelectedItems[0].SubItems[6].Text);
             };
@@ -216,7 +252,7 @@ namespace pylorak.TinyWall
             };
 
             this.CancelButton = btnClose;
-            this.Controls.AddRange(new Control[] { lblRange, cmbRange, lblSummary, tabs, btnExportCsv, btnRefresh, btnClose });
+            this.Controls.AddRange(new Control[] { lblRange, cmbRange, lblDir, cmbDirectionFilter, lblSummary, tabs, btnExportCsv, btnRefresh, btnClose });
 
             if (Utils.IsDarkModeActive(ActiveConfig.Controller))
             {
@@ -383,24 +419,43 @@ namespace pylorak.TinyWall
 
         private void RebuildStats(List<ConnectionHistoryEntry> history, DateTime cutoff)
         {
-            var scoped = (cutoff == DateTime.MinValue)
-                ? history
-                : history.Where(e => e.Timestamp >= cutoff).ToList();
+            LastHistory = history;
+            LastCutoff = cutoff;
+
+            int dirMode = cmbDirectionFilter.SelectedIndex;
+            var scoped = history.Where(e =>
+            {
+                if (cutoff != DateTime.MinValue && e.Timestamp < cutoff)
+                    return false;
+                if (dirMode == 1 && !Utils.IsInboundDirectionText(e.Direction))
+                    return false;
+                if (dirMode == 2 && !Utils.IsOutboundDirectionText(e.Direction))
+                    return false;
+                return true;
+            }).ToList();
 
             int totalBlocked = 0;
+            int totalBlockedIn = 0;
+            int totalBlockedOut = 0;
             int totalClosed = 0;
             int blockedInternet = 0;
             int blockedLocal = 0;
 
-            var appAgg = new Dictionary<string, (string Name, int Count, DateTime Last, Dictionary<string, int> Reasons)>(StringComparer.OrdinalIgnoreCase);
-            var targetAgg = new Dictionary<string, (string Network, int Blocked, int Closed, DateTime Last)>(StringComparer.OrdinalIgnoreCase);
-            var dayAgg = new Dictionary<DateTime, (int BlockedNet, int BlockedLocal, int Closed)>();
+            var appAgg = new Dictionary<string, (string Name, int Count, int InCount, int OutCount, DateTime Last, Dictionary<string, int> Reasons)>(StringComparer.OrdinalIgnoreCase);
+            var targetAgg = new Dictionary<string, (string Network, int Blocked, int InBlocked, int OutBlocked, int Closed, DateTime Last)>(StringComparer.OrdinalIgnoreCase);
+            var dayAgg = new Dictionary<DateTime, (int BlockedIn, int BlockedOut, int BlockedNet, int BlockedLocal, int Closed)>();
 
             foreach (var e in scoped)
             {
+                bool isIn = Utils.IsInboundDirectionText(e.Direction);
+                bool isOut = Utils.IsOutboundDirectionText(e.Direction);
+
                 if (e.Event == ConnectionHistoryEvent.Blocked)
                 {
                     totalBlocked++;
+                    if (isIn) totalBlockedIn++;
+                    else if (isOut) totalBlockedOut++;
+
                     if (string.Equals(e.Network, "Internet", StringComparison.OrdinalIgnoreCase))
                         blockedInternet++;
                     else
@@ -409,8 +464,10 @@ namespace pylorak.TinyWall
                     string appKey = !string.IsNullOrEmpty(e.AppPath) ? e.AppPath : (!string.IsNullOrEmpty(e.ProcessName) ? e.ProcessName : Utils.T("(Unknown)", "(Không rõ)"));
                     string appName = !string.IsNullOrEmpty(e.ProcessName) ? e.ProcessName : Path.GetFileName(appKey);
                     if (!appAgg.TryGetValue(appKey, out var aStat))
-                        aStat = (appName, 0, DateTime.MinValue, new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
+                        aStat = (appName, 0, 0, 0, DateTime.MinValue, new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
                     aStat.Count++;
+                    if (isIn) aStat.InCount++;
+                    else if (isOut) aStat.OutCount++;
                     if (e.Timestamp > aStat.Last)
                         aStat.Last = e.Timestamp;
                     string r = string.IsNullOrEmpty(e.Reason) ? Utils.T("Blocked", "Đã chặn") : e.Reason;
@@ -426,11 +483,17 @@ namespace pylorak.TinyWall
                 if (!string.IsNullOrWhiteSpace(e.RemoteAddress) && (e.RemoteAddress != "0.0.0.0") && (e.RemoteAddress != "::"))
                 {
                     if (!targetAgg.TryGetValue(e.RemoteAddress, out var tStat))
-                        tStat = (e.Network, 0, 0, DateTime.MinValue);
+                        tStat = (e.Network, 0, 0, 0, 0, DateTime.MinValue);
                     if (e.Event == ConnectionHistoryEvent.Blocked)
+                    {
                         tStat.Blocked++;
+                        if (isIn) tStat.InBlocked++;
+                        else if (isOut) tStat.OutBlocked++;
+                    }
                     else if (e.Event == ConnectionHistoryEvent.Closed)
+                    {
                         tStat.Closed++;
+                    }
                     if (e.Timestamp > tStat.Last)
                         tStat.Last = e.Timestamp;
                     if (string.IsNullOrEmpty(tStat.Network) && !string.IsNullOrEmpty(e.Network))
@@ -442,6 +505,8 @@ namespace pylorak.TinyWall
                 dayAgg.TryGetValue(day, out var dStat);
                 if (e.Event == ConnectionHistoryEvent.Blocked)
                 {
+                    if (isIn) dStat.BlockedIn++;
+                    else if (isOut) dStat.BlockedOut++;
                     if (string.Equals(e.Network, "Internet", StringComparison.OrdinalIgnoreCase))
                         dStat.BlockedNet++;
                     else
@@ -455,8 +520,8 @@ namespace pylorak.TinyWall
             }
 
             lastHistorySummaryPrefix = Utils.T(
-                $"Blocked: {totalBlocked:N0} (Internet: {blockedInternet:N0}, Local: {blockedLocal:N0})   |   Closed: {totalClosed:N0}   |   Blocked Apps: {appAgg.Count:N0}",
-                $"Đã chặn: {totalBlocked:N0} (Internet: {blockedInternet:N0}, Nội bộ: {blockedLocal:N0})   |   Đã đóng: {totalClosed:N0}   |   Ứng dụng bị chặn: {appAgg.Count:N0}");
+                $"Blocked: {totalBlocked:N0} (⬇In:{totalBlockedIn:N0} | ⬆Out:{totalBlockedOut:N0}) | Closed: {totalClosed:N0}",
+                $"Đã chặn: {totalBlocked:N0} (⬇Vào:{totalBlockedIn:N0} | ⬆Ra:{totalBlockedOut:N0}) | Đóng: {totalClosed:N0}");
             lblSummary.Text = lastHistorySummaryPrefix;
 
             // Tab 1: Top Blocked Apps
@@ -467,6 +532,8 @@ namespace pylorak.TinyWall
                 string topReason = kv.Value.Reasons.OrderByDescending(r => r.Value).Select(r => r.Key).FirstOrDefault() ?? string.Empty;
                 var li = new ListViewItem(kv.Value.Name);
                 li.SubItems.Add(kv.Value.Count.ToString("N0", CultureInfo.InvariantCulture));
+                li.SubItems.Add(kv.Value.InCount.ToString("N0", CultureInfo.InvariantCulture));
+                li.SubItems.Add(kv.Value.OutCount.ToString("N0", CultureInfo.InvariantCulture));
                 li.SubItems.Add(kv.Value.Last.ToString("yyyy/MM/dd HH:mm:ss"));
                 li.SubItems.Add(topReason);
                 li.SubItems.Add(kv.Key);
@@ -481,13 +548,13 @@ namespace pylorak.TinyWall
             foreach (var kv in targetAgg.OrderByDescending(x => x.Value.Blocked + x.Value.Closed).Take(300))
             {
                 fwdDns.TryGetValue(kv.Key, out string? domain);
-                int tot = kv.Value.Blocked + kv.Value.Closed;
                 var li = new ListViewItem(kv.Key);
                 li.SubItems.Add(domain ?? string.Empty);
                 li.SubItems.Add(kv.Value.Network);
                 li.SubItems.Add(kv.Value.Blocked.ToString("N0", CultureInfo.InvariantCulture));
+                li.SubItems.Add(kv.Value.InBlocked.ToString("N0", CultureInfo.InvariantCulture));
+                li.SubItems.Add(kv.Value.OutBlocked.ToString("N0", CultureInfo.InvariantCulture));
                 li.SubItems.Add(kv.Value.Closed.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(tot.ToString("N0", CultureInfo.InvariantCulture));
                 li.SubItems.Add(kv.Value.Last.ToString("yyyy/MM/dd HH:mm:ss"));
                 listTargets.Items.Add(li);
             }
@@ -500,6 +567,8 @@ namespace pylorak.TinyWall
             {
                 int tot = kv.Value.BlockedNet + kv.Value.BlockedLocal + kv.Value.Closed;
                 var li = new ListViewItem(kv.Key.ToString("yyyy-MM-dd"));
+                li.SubItems.Add(kv.Value.BlockedIn.ToString("N0", CultureInfo.InvariantCulture));
+                li.SubItems.Add(kv.Value.BlockedOut.ToString("N0", CultureInfo.InvariantCulture));
                 li.SubItems.Add(kv.Value.BlockedNet.ToString("N0", CultureInfo.InvariantCulture));
                 li.SubItems.Add(kv.Value.BlockedLocal.ToString("N0", CultureInfo.InvariantCulture));
                 li.SubItems.Add(kv.Value.Closed.ToString("N0", CultureInfo.InvariantCulture));
@@ -567,29 +636,16 @@ namespace pylorak.TinyWall
             listAppBandwidth.EndUpdate();
         }
 
-        private void HardBlockSelectedBandwidthApp()
+        private void ApplyAppActionFromList(ListView lv, int pathColIndex, bool allow, RuleDirection dir)
         {
-            if ((listAppBandwidth.SelectedItems.Count != 1) || !Controller.EnsureUnlockedServer())
+            if ((lv.SelectedItems.Count != 1) || !Controller.EnsureUnlockedServer())
                 return;
 
-            string path = listAppBandwidth.SelectedItems[0].SubItems[6].Text;
+            string path = lv.SelectedItems[0].SubItems[pathColIndex].Text;
             if (!File.Exists(path))
                 return;
 
-            var ex = new FirewallExceptionV3(new ExecutableSubject(path), HardBlockPolicy.Instance);
-            Controller.AddExceptions(new List<FirewallExceptionV3> { ex }, false);
-        }
-
-        private void HardBlockSelectedAppFromStats()
-        {
-            if ((listBlockedApps.SelectedItems.Count != 1) || !Controller.EnsureUnlockedServer())
-                return;
-
-            string path = listBlockedApps.SelectedItems[0].SubItems[4].Text;
-            if (!File.Exists(path))
-                return;
-
-            var ex = new FirewallExceptionV3(new ExecutableSubject(path), HardBlockPolicy.Instance);
+            var ex = Utils.BuildDirectionalAppException(new ExecutableSubject(path), allow, dir);
             Controller.AddExceptions(new List<FirewallExceptionV3> { ex }, false);
         }
 
@@ -598,7 +654,14 @@ namespace pylorak.TinyWall
             if ((listTargets.SelectedItems.Count != 1) || !IPAddress.TryParse(listTargets.SelectedItems[0].Text, out IPAddress? ip))
                 return;
 
-            Controller.AddIpsToCustomBlocklist(new[] { ip.ToString() });
+            var chosenDir = Utils.PromptDirectionChoice(
+                this,
+                Utils.T("Block Target IP by Direction - TinyWall", "Chặn IP đích theo Chiều - TinyWall"),
+                Utils.T($"Block IP: {ip}", $"Chọn chiều chặn cho IP: {ip}"));
+            if (!chosenDir.HasValue)
+                return;
+
+            Controller.AddIpsWithDirection(new[] { ip.ToString() }, allow: false, chosenDir.Value, "Stats Block IP");
         }
 
         private async Task LookupSelectedTargetIpAsync()

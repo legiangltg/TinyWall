@@ -15,7 +15,11 @@ namespace pylorak.TinyWall
     {
         Whitelist = 0,
         HardBlock = 1,
-        DetailedRule = 2
+        DetailedRule = 2,
+        AllowOutOnly = 3,
+        AllowInOnly = 4,
+        BlockOutOnly = 5,
+        BlockInOnly = 6
     }
 
     internal partial class ProcessesForm : Form
@@ -27,13 +31,14 @@ namespace pylorak.TinyWall
         private readonly DarkModeCS? DarkMode;
         private readonly WmPaintFilter? ListRepaintFilter;
         private readonly CheckBox chkProcessTree;
+        private readonly CheckBox chkOnlyUnconfigured;
         private readonly TextBox txtFilter;
         private readonly Button? btnHardBlock;
         private readonly Button? btnDetailedRule;
         private IComparer? SavedListSorter;
         private bool EnableListUpdate;
 
-        private readonly List<(ListViewItem Item, string RawLabel, uint Pid)> AllProcessRows = new();
+        private readonly List<(ListViewItem Item, string RawLabel, uint Pid, bool HasRule)> AllProcessRows = new();
         private Dictionary<uint, ProcessSnapshotEntry> LastProcMap = new();
         private int trustGeneration;
 
@@ -81,9 +86,16 @@ namespace pylorak.TinyWall
                 Width = 155,
                 Tag = "colSigner"
             };
+            var colFwStatus = new ColumnHeader
+            {
+                Text = Utils.T("Firewall Status", "Trạng thái quy tắc"),
+                Width = 150,
+                Tag = "colFwStatus"
+            };
             listView.Columns.Insert(1, colPid);
             listView.Columns.Insert(2, colParentPid);
             listView.Columns.Add(colSigner);
+            listView.Columns.Add(colFwStatus);
 
             chkProcessTree = new CheckBox
             {
@@ -99,6 +111,20 @@ namespace pylorak.TinyWall
                     ApplyFilterAndRender();
             };
             this.Controls.Add(chkProcessTree);
+
+            chkOnlyUnconfigured = new CheckBox
+            {
+                Text = Utils.T("Unconfigured only", "Chỉ app chưa có quy tắc"),
+                Location = new Point(386, 12),
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            chkOnlyUnconfigured.CheckedChanged += (_, _) =>
+            {
+                if (EnableListUpdate)
+                    ApplyFilterAndRender();
+            };
+            this.Controls.Add(chkOnlyUnconfigured);
 
             if (multiSelect)
             {
@@ -134,20 +160,28 @@ namespace pylorak.TinyWall
                 this.Controls.Add(btnDetailedRule);
 
                 var ctxProc = new ContextMenuStrip();
-                var mnuCtxWl = new ToolStripMenuItem(Utils.T("Whitelist (Allow)", "Whitelist (Cho phép)"), GlobalInstances.ApplyBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.Whitelist));
-                var mnuCtxBlock = new ToolStripMenuItem(Utils.T("Hard Block (In & Out)", "Chặn cứng (Vào & Ra)"), GlobalInstances.RemoveBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.HardBlock));
+                var mnuCtxAllowOut = new ToolStripMenuItem(Utils.T("⬆ Allow Outbound Only (OUT)", "⬆ Mở Chỉ Chiều Ra (OUT)"), GlobalInstances.ApplyBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.AllowOutOnly));
+                var mnuCtxAllowIn = new ToolStripMenuItem(Utils.T("⬇ Allow Inbound Only (IN)", "⬇ Mở Chỉ Chiều Vào (IN)"), GlobalInstances.ApplyBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.AllowInOnly));
+                var mnuCtxWl = new ToolStripMenuItem(Utils.T("⬍ Whitelist Both (In & Out)", "⬍ Whitelist (Mở Cả Vào & Ra)"), GlobalInstances.ApplyBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.Whitelist));
+                var mnuCtxBlockOut = new ToolStripMenuItem(Utils.T("⬆ Block Outbound Only (OUT)", "⬆ Chặn Chỉ Chiều Ra (OUT)"), GlobalInstances.RemoveBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.BlockOutOnly));
+                var mnuCtxBlockIn = new ToolStripMenuItem(Utils.T("⬇ Block Inbound Only (IN)", "⬇ Chặn Chỉ Chiều Vào (IN)"), GlobalInstances.RemoveBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.BlockInOnly));
+                var mnuCtxBlock = new ToolStripMenuItem(Utils.T("⬍ Hard Block Both (In & Out)", "⬍ Chặn cứng (Cả Vào & Ra)"), GlobalInstances.RemoveBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.HardBlock));
                 var mnuCtxRule = new ToolStripMenuItem(Utils.T("Detailed Rule (App + IP / Port)...", "Tạo quy tắc chi tiết (App + IP / Port)..."), GlobalInstances.ModifyBtnIcon, (_, _) => CompleteWithAction(ProcessSelectAction.DetailedRule));
                 ctxProc.Items.AddRange(new ToolStripItem[]
                 {
-                    mnuCtxWl, mnuCtxBlock, mnuCtxRule,
+                    mnuCtxAllowOut, mnuCtxAllowIn, mnuCtxWl,
+                    new ToolStripSeparator(),
+                    mnuCtxBlockOut, mnuCtxBlockIn, mnuCtxBlock,
+                    new ToolStripSeparator(),
+                    mnuCtxRule,
                     new ToolStripSeparator(),
                     new ToolStripMenuItem(Utils.T("Refresh (F5)", "Làm mới (F5)"), null, (_, _) => UpdateList())
                 });
                 ctxProc.Opening += (_, _) =>
                 {
                     int cnt = listView.SelectedItems.Count;
-                    mnuCtxWl.Enabled = cnt > 0;
-                    mnuCtxBlock.Enabled = cnt > 0;
+                    mnuCtxAllowOut.Enabled = mnuCtxAllowIn.Enabled = mnuCtxWl.Enabled = cnt > 0;
+                    mnuCtxBlockOut.Enabled = mnuCtxBlockIn.Enabled = mnuCtxBlock.Enabled = cnt > 0;
                     mnuCtxRule.Enabled = cnt == 1;
                 };
                 listView.ContextMenuStrip = ctxProc;
@@ -281,7 +315,7 @@ namespace pylorak.TinyWall
                     uint ppid = Utils.GetValidParentPid(pid, procMap);
                     string procLabel = e.Package.HasValue ? e.Package.Value.Name : p.ProcessName;
 
-                    // Add list item: Name, PID, Parent PID, Service, Path, Signer
+                    // Add list item: Name, PID, Parent PID, Service, Path, Signer, Firewall Status
                     var li = new ListViewItem(procLabel);
                     li.SubItems.Add(pid.ToString());
                     li.SubItems.Add(ppid > 0 ? ppid.ToString() : string.Empty);
@@ -289,13 +323,15 @@ namespace pylorak.TinyWall
                     li.SubItems.Add(e.Path);
                     bool hasTrust = BinaryTrustCache.TryGetCached(e.Path, out var trust);
                     li.SubItems.Add(hasTrust ? trust.DisplayLabel : string.Empty);
+                    string fwStatus = ResolveProcessFirewallStatus(e, out bool hasFwRule);
+                    li.SubItems.Add(fwStatus);
                     if (hasTrust && !trust.IsTrusted && trust.IsSuspiciousPath)
                     {
                         bool isDark = (DarkMode != null) && DarkMode.IsDarkMode;
                         li.BackColor = isDark ? Color.FromArgb(62, 52, 22) : Color.FromArgb(255, 248, 214);
                     }
                     li.Tag = e;
-                    AllProcessRows.Add((li, procLabel, pid));
+                    AllProcessRows.Add((li, procLabel, pid, hasFwRule));
 
                     // Add icon
                     if (e.Package.HasValue)
@@ -384,10 +420,55 @@ namespace pylorak.TinyWall
             });
         }
 
+        private static string ResolveProcessFirewallStatus(ProcessInfo pi, out bool hasRule)
+        {
+            hasRule = false;
+            var exceptions = ActiveConfig.Service.ActiveProfile.AppExceptions;
+            FirewallExceptionV3? matched = null;
+            foreach (var ex in exceptions)
+            {
+                if (ex.Disabled)
+                    continue;
+                if ((ex.Subject is AppContainerSubject ac) && pi.Package.HasValue
+                    && string.Equals(ac.Sid, pi.Package.Value.Sid, StringComparison.OrdinalIgnoreCase))
+                {
+                    matched = ex;
+                    break;
+                }
+                if ((ex.Subject is ServiceSubject ss) && string.Equals(ss.ExecutablePath, pi.Path, StringComparison.OrdinalIgnoreCase)
+                    && pi.Services.Any(s => string.Equals(s, ss.ServiceName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    matched = ex;
+                    break;
+                }
+                if ((ex.Subject is ExecutableSubject es) && string.Equals(es.ExecutablePath, pi.Path, StringComparison.OrdinalIgnoreCase))
+                {
+                    matched = ex;
+                    break;
+                }
+            }
+
+            if (matched == null)
+                return Utils.T("— None (Default)", "— Chưa có quy tắc");
+
+            hasRule = true;
+            if (matched.Policy.PolicyType == PolicyType.HardBlock)
+                return Utils.T("✖ Hard Blocked", "✖ Chặn cứng (Vào & Ra)");
+            Utils.SummarizeAppExceptionInOut(matched, out _, out _, out _, out int dirMask);
+            if (matched.Policy.PolicyType == PolicyType.RuleList)
+                return Utils.T($"⚙ Custom ({Utils.FormatDirectionBadge(dirMask == Utils.DirMaskIn ? RuleDirection.In : (dirMask == Utils.DirMaskOut ? RuleDirection.Out : RuleDirection.InOut))})", $"⚙ Chi tiết ({Utils.FormatDirectionBadge(dirMask == Utils.DirMaskIn ? RuleDirection.In : (dirMask == Utils.DirMaskOut ? RuleDirection.Out : RuleDirection.InOut))})");
+            if (dirMask == Utils.DirMaskIn)
+                return Utils.T("✔ Allow In Only", "✔ Chỉ mở Chiều Vào");
+            if (dirMask == Utils.DirMaskOut)
+                return Utils.T("✔ Allow Out Only", "✔ Chỉ mở Chiều Ra");
+            return Utils.T("✔ Whitelisted (In & Out)", "✔ Whitelist (Vào & Ra)");
+        }
+
         private void ApplyFilterAndRender()
         {
             string query = txtFilter.Text.Trim();
             bool hasQuery = query.Length > 0;
+            bool onlyUnconf = chkOnlyUnconfigured.Checked;
 
             var matchedItems = new List<ListViewItem>();
             var itemByPid = new Dictionary<uint, ListViewItem>();
@@ -396,6 +477,9 @@ namespace pylorak.TinyWall
             foreach (var row in AllProcessRows)
             {
                 row.Item.Text = row.RawLabel;
+
+                if (onlyUnconf && row.HasRule)
+                    continue;
 
                 bool match = !hasQuery;
                 if (hasQuery)

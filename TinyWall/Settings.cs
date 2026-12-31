@@ -58,6 +58,16 @@ namespace pylorak.TinyWall
         public bool NotifyOnBlockedInbound = false;
         [DataMember(EmitDefaultValue = false)]
         public bool SuppressPopupsInFullscreen = true;
+        [DataMember(EmitDefaultValue = false)]
+        public bool SuppressRuleChangeBalloon = false;
+        [DataMember]
+        public string DefaultPopupRuleScope = "AppAndIpAndPort";
+        [DataMember]
+        public string DefaultPopupDirection = "Auto";
+        [DataMember(EmitDefaultValue = false)]
+        public bool TrayLeftClickOpensDashboard = false;
+        [DataMember(EmitDefaultValue = false)]
+        public string TrayMiddleClickAction = "Connections";
 
         // History window
         [DataMember(EmitDefaultValue = false)]
@@ -135,6 +145,31 @@ namespace pylorak.TinyWall
             ServicesFormColumnWidths ??= new Dictionary<string, int>();
             UwpPackagesFormColumnWidths ??= new Dictionary<string, int>();
             SettingsFormAppListColumnWidths ??= new Dictionary<string, int>();
+            if (string.IsNullOrWhiteSpace(DefaultPopupRuleScope))
+                DefaultPopupRuleScope = "AppAndIpAndPort";
+            if (string.IsNullOrWhiteSpace(DefaultPopupDirection))
+                DefaultPopupDirection = "Auto";
+            if (string.IsNullOrWhiteSpace(TrayMiddleClickAction))
+                TrayMiddleClickAction = "Connections";
+        }
+
+        internal PopupRuleScope ResolvePopupRuleScope()
+        {
+            if (Enum.TryParse<PopupRuleScope>(DefaultPopupRuleScope, ignoreCase: true, out var parsed))
+                return parsed;
+            return PopupRuleScope.AppAndIpAndPort;
+        }
+
+        internal RuleDirection ResolvePopupDirection(RuleDirection connectionDir)
+        {
+            string d = (DefaultPopupDirection ?? "Auto").Trim();
+            if (string.Equals(d, "In", StringComparison.OrdinalIgnoreCase))
+                return RuleDirection.In;
+            if (string.Equals(d, "Out", StringComparison.OrdinalIgnoreCase))
+                return RuleDirection.Out;
+            if (string.Equals(d, "InOut", StringComparison.OrdinalIgnoreCase))
+                return RuleDirection.InOut;
+            return (connectionDir == RuleDirection.In) ? RuleDirection.In : RuleDirection.Out;
         }
 
         internal static string FilePath => Path.Combine(AppPaths.UserDataPath, "ControllerConfig");

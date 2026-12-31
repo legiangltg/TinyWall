@@ -47,6 +47,12 @@ namespace pylorak.TinyWall
         private readonly CheckBox chkNotifyBlockedInbound;
         private readonly CheckBox chkSuppressFullscreenPopups;
         private readonly CheckBox chkEnableHashGuard;
+        private readonly CheckBox chkSuppressRuleChangeBalloon;
+        private readonly CheckBox chkTrayLeftDashboard;
+        private readonly ComboBox cmbPopupDefaultScope;
+        private readonly ComboBox cmbTrayMiddleClick;
+
+        internal bool OpenDetailedManagerRequested { get; private set; }
 
         internal SettingsForm(ServerConfiguration service, ControllerSettings controller)
         {
@@ -108,13 +114,14 @@ namespace pylorak.TinyWall
 
             bool isDarkLegend = (this.DarkMode != null) && this.DarkMode.IsDarkMode;
             Color legendBlockedColor = isDarkLegend ? Color.IndianRed : Color.LightPink;
+            Color legendPartialColor = isDarkLegend ? Color.FromArgb(72, 60, 26) : Color.FromArgb(255, 246, 214);
             Color legendWhitelistColor = listApplications.BackColor;
             Color legendDeletedColor = isDarkLegend ? Color.Black : Color.LightGray;
 
             var pnlAppLegend = new FlowLayoutPanel
             {
                 Location = new Point(listApplications.Left, listApplications.Bottom + 4),
-                Size = new Size(listApplications.Width, 20),
+                Size = new Size(Math.Max(200, listApplications.Width - 208), 20),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                 WrapContents = false,
                 Margin = new Padding(0),
@@ -139,16 +146,32 @@ namespace pylorak.TinyWall
                 {
                     Text = text,
                     AutoSize = true,
-                    Margin = new Padding(0, 1, 14, 0)
+                    Margin = new Padding(0, 1, 10, 0)
                 };
                 pnlAppLegend.Controls.Add(box);
                 pnlAppLegend.Controls.Add(lbl);
             }
 
-            AddLegendItem(legendBlockedColor, Utils.T("Red: Blocked (In & Out)", "Màu đỏ: Bị chặn (Vào & Ra)"));
-            AddLegendItem(legendWhitelistColor, Utils.T("No color: Whitelist", "Không màu: Whitelist"));
-            AddLegendItem(legendDeletedColor, Utils.T("Gray/Black: Missing file", "Xám/Đen: Tệp không tồn tại"));
+            AddLegendItem(legendBlockedColor, Utils.T("Red: Blocked", "Đỏ: Chặn"));
+            AddLegendItem(legendPartialColor, Utils.T("Amber: 1-Way / Custom", "Vàng: 1 chiều / Chi tiết"));
+            AddLegendItem(legendWhitelistColor, Utils.T("White: Whitelist", "Trắng: Whitelist"));
+            AddLegendItem(legendDeletedColor, Utils.T("Gray: Missing", "Xám: Thiếu tệp"));
             tabPage3.Controls.Add(pnlAppLegend);
+
+            var btnOpenDetailedMgr = new Button
+            {
+                Text = Utils.T("Rules Manager (In/Out)...", "Quản lý chi tiết (Vào/Ra)..."),
+                Location = new Point(listApplications.Right - 200, listApplications.Bottom + 1),
+                Size = new Size(200, 22),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnOpenDetailedMgr.Click += (_, _) =>
+            {
+                OpenDetailedManagerRequested = true;
+                btnOK_Click(btnOK, EventArgs.Empty);
+            };
+            tabPage3.Controls.Add(btnOpenDetailedMgr);
 
             TmpConfig = new ConfigContainer(service, controller);
             TmpConfig.Service.Normalize();
@@ -179,7 +202,7 @@ namespace pylorak.TinyWall
 
             chkNotifyBlockedApp = new CheckBox
             {
-                Text = Utils.T("Notify on blocked outbound app (Out)", "Thông báo khi app bị chặn chiều Ra (Outbound)"),
+                Text = Utils.T("⬆ Notify on blocked Outbound app (this PC -> out)", "⬆ Thông báo khi app bị chặn Chiều Ra (OUT — máy gọi ra)"),
                 Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 92),
                 AutoSize = true,
                 UseVisualStyleBackColor = true
@@ -188,7 +211,7 @@ namespace pylorak.TinyWall
 
             chkNotifyBlockedInbound = new CheckBox
             {
-                Text = Utils.T("Notify on blocked inbound connections (In)", "Thông báo khi bị chặn chiều Vào (Inbound)"),
+                Text = Utils.T("⬇ Notify on blocked Inbound connection (in -> this PC)", "⬇ Thông báo khi bị chặn Chiều Vào (IN — ngoài gọi vào)"),
                 Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 118),
                 AutoSize = true,
                 UseVisualStyleBackColor = true
@@ -212,6 +235,72 @@ namespace pylorak.TinyWall
                 UseVisualStyleBackColor = true
             };
             tabPage1.Controls.Add(chkEnableHashGuard);
+
+            chkSuppressRuleChangeBalloon = new CheckBox
+            {
+                Text = Utils.T("Hide rule-change balloon popups", "Tắt thông báo góc sau khi chặn/đổi quy tắc"),
+                Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 196),
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            tabPage1.Controls.Add(chkSuppressRuleChangeBalloon);
+
+            tabPage1.AutoScroll = true;
+            int rx = Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18;
+            int ry = tableLayoutPanel1.Top + 226;
+            tabPage1.Controls.Add(new Label
+            {
+                Text = Utils.T("Popup default scope:", "Phạm vi mặc định trên Popup:"),
+                Location = new Point(rx, ry),
+                AutoSize = true
+            });
+            cmbPopupDefaultScope = new ComboBox
+            {
+                Location = new Point(rx, ry + 18),
+                Width = 310,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cmbPopupDefaultScope.Items.AddRange(new object[]
+            {
+                new IdWithName("App", Utils.T("1. Application only (App)", "1. Chỉ Ứng dụng (App)")),
+                new IdWithName("Ip", Utils.T("2. IP Address only", "2. Chỉ Địa chỉ IP")),
+                new IdWithName("Port", Utils.T("3. Port only", "3. Chỉ Cổng (Port)")),
+                new IdWithName("AppAndIp", Utils.T("4. App + IP", "4. Kết hợp 2 ĐK: Ứng dụng + IP")),
+                new IdWithName("AppAndPort", Utils.T("5. App + Port", "5. Kết hợp 2 ĐK: Ứng dụng + Port")),
+                new IdWithName("IpAndPort", Utils.T("6. IP + Port", "6. Kết hợp 2 ĐK: IP + Port")),
+                new IdWithName("AppAndIpAndPort", Utils.T("7. App + IP + Port (Recommended)", "7. Kết hợp 3 ĐK: Ứng dụng + IP + Port"))
+            });
+            tabPage1.Controls.Add(cmbPopupDefaultScope);
+
+            chkTrayLeftDashboard = new CheckBox
+            {
+                Text = Utils.T("Tray Left-Click opens Dashboard (Right-Click for Menu)", "Click trái icon khay mở Dashboard (Chuột phải vẫn mở Menu)"),
+                Location = new Point(rx, ry + 48),
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            tabPage1.Controls.Add(chkTrayLeftDashboard);
+
+            tabPage1.Controls.Add(new Label
+            {
+                Text = Utils.T("Tray Middle-Click opens:", "Click giữa icon khay hệ thống mở:"),
+                Location = new Point(rx, ry + 76),
+                AutoSize = true
+            });
+            cmbTrayMiddleClick = new ComboBox
+            {
+                Location = new Point(rx, ry + 94),
+                Width = 310,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cmbTrayMiddleClick.Items.AddRange(new object[]
+            {
+                new IdWithName("Connections", Utils.T("Live Connections", "Kết nối trực tiếp (Mặc định)")),
+                new IdWithName("Dashboard", Utils.T("Control Center (Dashboard)", "Bảng điều khiển trung tâm (Dashboard)")),
+                new IdWithName("BlockedManager", Utils.T("Rules & Block Manager", "Quản lý Quy tắc & Chặn")),
+                new IdWithName("Schedules", Utils.T("Schedules Manager", "Quản lý Lịch trình"))
+            });
+            tabPage1.Controls.Add(cmbTrayMiddleClick);
 
             var btnBackupZip = new Button
             {
@@ -270,6 +359,20 @@ namespace pylorak.TinyWall
             get { return m_NewPassword; }
         }
 
+        private static void SelectIdWithName(ComboBox cmb, string? targetId, int fallbackIndex = 0)
+        {
+            for (int i = 0; i < cmb.Items.Count; ++i)
+            {
+                if ((cmb.Items[i] is IdWithName item) && string.Equals(item.Id, targetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    cmb.SelectedIndex = i;
+                    return;
+                }
+            }
+            if ((fallbackIndex >= 0) && (fallbackIndex < cmb.Items.Count))
+                cmb.SelectedIndex = fallbackIndex;
+        }
+
         private void InitSettingsUI()
         {
             LoadingSettings = true;
@@ -305,6 +408,11 @@ namespace pylorak.TinyWall
                 chkNotifyBlockedApp.Checked = TmpConfig.Controller.NotifyOnBlockedApp;
                 chkNotifyBlockedInbound.Checked = TmpConfig.Controller.NotifyOnBlockedInbound;
                 chkSuppressFullscreenPopups.Checked = TmpConfig.Controller.SuppressPopupsInFullscreen;
+                chkSuppressRuleChangeBalloon.Checked = TmpConfig.Controller.SuppressRuleChangeBalloon;
+
+                SelectIdWithName(cmbPopupDefaultScope, TmpConfig.Controller.DefaultPopupRuleScope, fallbackIndex: 6);
+                chkTrayLeftDashboard.Checked = TmpConfig.Controller.TrayLeftClickOpensDashboard;
+                SelectIdWithName(cmbTrayMiddleClick, TmpConfig.Controller.TrayMiddleClickAction, fallbackIndex: 0);
                 chkDisplayOffBlock.Checked = TmpConfig.Service.ActiveProfile.DisplayOffBlock;
                 chkLockHostsFile.Checked = TmpConfig.Service.LockHostsFile;
                 chkHostsBlocklist.Checked = TmpConfig.Service.Blocklists.EnableHostsBlocklist;
@@ -413,6 +521,7 @@ namespace pylorak.TinyWall
             Color deletedRowBackColor = (DarkMode != null) && DarkMode.IsDarkMode ? Color.Black : Color.LightGray;
             Color disabledRowBackColor = (DarkMode != null) && DarkMode.IsDarkMode ? Color.FromArgb(46, 46, 46) : Color.FromArgb(234, 234, 234);
             Color blockedRowBackColor = (DarkMode != null) && DarkMode.IsDarkMode ? Color.IndianRed : Color.LightPink;
+            Color partialRowBackColor = (DarkMode != null) && DarkMode.IsDarkMode ? Color.FromArgb(72, 60, 26) : Color.FromArgb(255, 246, 214);
 
             var li = new ListViewItem() { Tag = ex };
 
@@ -420,29 +529,35 @@ namespace pylorak.TinyWall
             var srvSubj = ex.Subject as ServiceSubject;
             var uwpSubj = ex.Subject as AppContainerSubject;
 
+            Utils.SummarizeAppExceptionInOut(ex, out _, out _, out _, out int dirMask);
+            string dirTag = dirMask == Utils.DirMaskIn
+                ? Utils.T(" [In only]", " [Chỉ Vào]")
+                : (dirMask == Utils.DirMaskOut ? Utils.T(" [Out only]", " [Chỉ Ra]") : string.Empty);
+            string ruleKindTag = (ex.Policy.PolicyType == PolicyType.RuleList) ? Utils.T(" [Custom]", " [Chi tiết]") : string.Empty;
             string disabledSuffix = ex.Disabled ? Utils.T(" [Disabled]", " [Đang tắt]") : string.Empty;
+            string typeSuffix = dirTag + ruleKindTag + disabledSuffix;
 
             switch (ex.Subject.SubjectType)
             {
                 case SubjectType.Executable:
                     li.Text = exeSubj!.ExecutableName;
-                    li.SubItems.Add(Resources.Messages.SubjectTypeExecutable + disabledSuffix);
+                    li.SubItems.Add(Resources.Messages.SubjectTypeExecutable + typeSuffix);
                     li.SubItems.Add(exeSubj.ExecutablePath);
                     break;
                 case SubjectType.Service:
                     li.Text = srvSubj!.ServiceName;
-                    li.SubItems.Add(Resources.Messages.SubjectTypeService + disabledSuffix);
+                    li.SubItems.Add(Resources.Messages.SubjectTypeService + typeSuffix);
                     li.SubItems.Add(srvSubj.ExecutablePath);
                     break;
                 case SubjectType.Global:
                     li.Text = Resources.Messages.AllApplications;
-                    li.SubItems.Add(Resources.Messages.SubjectTypeGlobal + disabledSuffix);
+                    li.SubItems.Add(Resources.Messages.SubjectTypeGlobal + typeSuffix);
                     li.SubItems.Add(string.Empty);
                     li.ImageIndex = IconList.Images.IndexOfKey("window");
                     break;
                 case SubjectType.AppContainer:
                     li.Text = uwpSubj!.DisplayName;
-                    li.SubItems.Add(Resources.Messages.SubjectTypeUwpApp + disabledSuffix);
+                    li.SubItems.Add(Resources.Messages.SubjectTypeUwpApp + typeSuffix);
                     li.SubItems.Add(uwpSubj.PublisherId + ", " + uwpSubj.Publisher);
                     li.ImageIndex = GetCachedIconIndex(li, IconScanner.TemporaryIconIdx[1]);
                     break;
@@ -453,6 +568,7 @@ namespace pylorak.TinyWall
 
             bool isBlockedRule = (ex.Policy.PolicyType == PolicyType.HardBlock)
                 || (ex.Policy is RuleListPolicy rp && rp.Rules.Count > 0 && rp.Rules.TrueForAll(r => r.Action == RuleAction.Block));
+            bool isPartialOrCustom = !isBlockedRule && ((dirMask != Utils.DirMaskInOut) || (ex.Policy.PolicyType == PolicyType.RuleList));
             if (ex.Disabled)
             {
                 li.BackColor = disabledRowBackColor;
@@ -460,6 +576,10 @@ namespace pylorak.TinyWall
             else if (isBlockedRule)
             {
                 li.BackColor = blockedRowBackColor;
+            }
+            else if (isPartialOrCustom)
+            {
+                li.BackColor = partialRowBackColor;
             }
 
             if (uwpSubj is not null)
@@ -531,6 +651,13 @@ namespace pylorak.TinyWall
             TmpConfig.Controller.NotifyOnBlockedApp = chkNotifyBlockedApp.Checked;
             TmpConfig.Controller.NotifyOnBlockedInbound = chkNotifyBlockedInbound.Checked;
             TmpConfig.Controller.SuppressPopupsInFullscreen = chkSuppressFullscreenPopups.Checked;
+            TmpConfig.Controller.SuppressRuleChangeBalloon = chkSuppressRuleChangeBalloon.Checked;
+            if (cmbPopupDefaultScope.SelectedItem is IdWithName scopeItem)
+                TmpConfig.Controller.DefaultPopupRuleScope = scopeItem.Id;
+            TmpConfig.Controller.DefaultPopupDirection = "Auto";
+            TmpConfig.Controller.TrayLeftClickOpensDashboard = chkTrayLeftDashboard.Checked;
+            if (cmbTrayMiddleClick.SelectedItem is IdWithName midItem)
+                TmpConfig.Controller.TrayMiddleClickAction = midItem.Id;
             TmpConfig.Controller.AskForExceptionDetails = chkAskForExceptionDetails.Checked;
             TmpConfig.Controller.EnableGlobalHotkeys = chkEnableHotkeys.Checked;
             TmpConfig.Service.AutoUpdateCheck = chkAutoUpdateCheck.Checked;

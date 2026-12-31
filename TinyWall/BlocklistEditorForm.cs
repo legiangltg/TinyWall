@@ -77,7 +77,7 @@ namespace pylorak.TinyWall
 
             chkEnableBlocklists = new CheckBox
             {
-                Text = Utils.T("Enable \"Block from Blocklists\" (In & Out)", "Bật \"Chặn thêm từ Blocklists\" (Vào & Ra)"),
+                Text = Utils.T("Enable \"Block from Blocklists\" (Inbound & Outbound)", "Bật \"Chặn thêm từ Blocklists\" (Chiều Vào & Chiều Ra)"),
                 Location = new Point(14, 12),
                 AutoSize = true
             };

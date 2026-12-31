@@ -1,6 +1,7 @@
 using DarkModeForms;
 using pylorak.Windows;
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -16,8 +17,10 @@ namespace pylorak.TinyWall
         private readonly CheckBox chkEnablePorts;
         private readonly CheckBox chkLanOnly;
         private readonly TextBox txtPorts;
+        private readonly List<(CheckBox CheckBox, string[] Tokens)> PresetChecks = new();
         private readonly Button btnSave;
         private readonly Button btnSkip;
+        private bool suppressPresetSync;
         private bool HandledClosing;
 
         internal FirstRunPortsForm(TinyWallController controller, bool isFirstRun = true)
@@ -32,7 +35,7 @@ namespace pylorak.TinyWall
             this.MaximizeBox = false;
             this.MinimizeBox = false;
             this.StartPosition = FormStartPosition.CenterScreen;
-            this.ClientSize = new Size(520, 300);
+            this.ClientSize = new Size(520, 366);
             Utils.SetRightToLeft(this);
 
             var lblIntro = new Label
@@ -111,21 +114,57 @@ namespace pylorak.TinyWall
             {
                 txtPorts.Enabled = chkEnablePorts.Checked;
                 chkLanOnly.Enabled = chkEnablePorts.Checked;
+                foreach (var p in PresetChecks)
+                    p.CheckBox.Enabled = chkEnablePorts.Checked;
             };
+
+            var lblPresets = new Label
+            {
+                Text = Utils.T("Quick presets:", "Cổng nhanh:"),
+                Location = new Point(14, 174),
+                AutoSize = true
+            };
+
+            var presets = new (string Label, string[] Tokens, int X, int Y)[]
+            {
+                ("RDP (3389)", new[] { "3389" }, 96, 172),
+                ("TinyWall (15973)", new[] { "15973" }, 204, 172),
+                ("SMB (445)", new[] { "445" }, 346, 172),
+                ("SQL Server (1433)", new[] { "1433" }, 96, 198),
+                ("HTTP/S (80,443)", new[] { "80", "443" }, 224, 198),
+                ("SSH (22)", new[] { "22" }, 346, 198)
+            };
+            foreach (var p in presets)
+            {
+                var cb = new CheckBox
+                {
+                    Text = p.Label,
+                    Location = new Point(p.X, p.Y),
+                    AutoSize = true,
+                    Enabled = initialEnabled
+                };
+                string[] tokens = p.Tokens;
+                cb.CheckedChanged += (_, _) => TogglePresetTokens(tokens, cb.Checked);
+                PresetChecks.Add((cb, tokens));
+                this.Controls.Add(cb);
+            }
+            this.Controls.Add(lblPresets);
+            txtPorts.TextChanged += (_, _) => SyncCheckboxesFromText();
+            SyncCheckboxesFromText();
 
             var lblHint = new Label
             {
                 Text = Utils.T(
                     "Comma-separated ports or ranges (e.g. 3389,15973 or 3389,15973,5900-5910).\r\n3389 = Windows Remote Desktop (RDP). TCP & UDP Inbound.",
                     "Các cổng hoặc dải cổng cách nhau bởi dấu phẩy (vd: 3389,15973 hoặc 3389,15973,5900-5910).\r\n3389 = Remote Desktop (RDP). Cho phép chiều vào TCP & UDP."),
-                Location = new Point(66, 174),
+                Location = new Point(66, 232),
                 Size = new Size(438, 36)
             };
 
             btnSave = new Button
             {
                 Text = Utils.T("Save && Apply", "Lưu && Áp dụng"),
-                Location = new Point(302, 254),
+                Location = new Point(302, 316),
                 Size = new Size(110, 30),
                 Image = GlobalInstances.ApplyBtnIcon,
                 TextImageRelation = TextImageRelation.ImageBeforeText
@@ -135,7 +174,7 @@ namespace pylorak.TinyWall
             btnSkip = new Button
             {
                 Text = isFirstRun ? Utils.T("Skip", "Bỏ qua") : Utils.T("Cancel", "Hủy"),
-                Location = new Point(420, 254),
+                Location = new Point(420, 316),
                 Size = new Size(84, 30),
                 DialogResult = DialogResult.Cancel
             };
@@ -151,6 +190,63 @@ namespace pylorak.TinyWall
 
             if (Utils.IsDarkModeActive(ActiveConfig.Controller))
                 DarkMode = new DarkModeCS(this, false) { ColorMode = DarkModeCS.DisplayMode.DarkMode };
+        }
+
+        private List<string> ParsePortTokens()
+        {
+            return (txtPorts.Text ?? string.Empty)
+                .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => s.Trim())
+                .Where(s => s.Length > 0)
+                .ToList();
+        }
+
+        private void SyncCheckboxesFromText()
+        {
+            if (suppressPresetSync)
+                return;
+
+            suppressPresetSync = true;
+            try
+            {
+                var current = new HashSet<string>(ParsePortTokens(), StringComparer.OrdinalIgnoreCase);
+                foreach (var p in PresetChecks)
+                    p.CheckBox.Checked = p.Tokens.All(t => current.Contains(t));
+            }
+            finally
+            {
+                suppressPresetSync = false;
+            }
+        }
+
+        private void TogglePresetTokens(string[] tokens, bool add)
+        {
+            if (suppressPresetSync)
+                return;
+
+            suppressPresetSync = true;
+            try
+            {
+                var list = ParsePortTokens();
+                if (add)
+                {
+                    foreach (var t in tokens)
+                    {
+                        if (!list.Contains(t, StringComparer.OrdinalIgnoreCase))
+                            list.Add(t);
+                    }
+                }
+                else
+                {
+                    var removeSet = new HashSet<string>(tokens, StringComparer.OrdinalIgnoreCase);
+                    list.RemoveAll(x => removeSet.Contains(x));
+                }
+                txtPorts.Text = string.Join(",", list);
+            }
+            finally
+            {
+                suppressPresetSync = false;
+            }
         }
 
         private static LanIpRule? FindExistingFirstRunRule(ServerConfiguration cfg)

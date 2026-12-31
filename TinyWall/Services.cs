@@ -1,4 +1,4 @@
-﻿using DarkModeForms;
+using DarkModeForms;
 using Microsoft.Samples.TaskDialog;
 using Microsoft.Win32;
 using pylorak.Windows;
@@ -18,6 +18,8 @@ namespace pylorak.TinyWall
         private string? SelectedServiceExec;
         private readonly DarkModeCS? DarkMode;
         private readonly WmPaintFilter? ListRepaintFilter;
+        private readonly List<ListViewItem> AllItems = new();
+        private readonly TextBox txtSearch;
 
         internal static ServiceSubject? ChooseService(IWin32Window? parent = null)
         {
@@ -36,6 +38,31 @@ namespace pylorak.TinyWall
         {
             InitializeComponent();
             Utils.SetRightToLeft(this);
+
+            int searchBarBottom = 38;
+            int deltaY = Math.Max(0, searchBarBottom - listView.Top);
+            if (deltaY > 0)
+            {
+                listView.Top += deltaY;
+                listView.Height = Math.Max(120, listView.Height - deltaY);
+            }
+
+            var lblSearch = new System.Windows.Forms.Label
+            {
+                Text = Utils.T("Filter:", "Tìm:"),
+                Location = new System.Drawing.Point(listView.Left, 12),
+                AutoSize = true
+            };
+            txtSearch = new System.Windows.Forms.TextBox
+            {
+                Location = new System.Drawing.Point(listView.Left + 46, 9),
+                Width = Math.Max(160, listView.Width - 46),
+                Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right
+            };
+            txtSearch.TextChanged += (_, _) => PopulateFilteredServices();
+            this.Controls.Add(lblSearch);
+            this.Controls.Add(txtSearch);
+
             if (Utils.IsDarkModeActive(ActiveConfig.Controller))
             {
                 this.DarkMode = new(this, false) { ColorMode = DarkModeCS.DisplayMode.DarkMode };
@@ -176,9 +203,28 @@ namespace pylorak.TinyWall
                     srv.Dispose();
             }
 
+            AllItems.Clear();
+            AllItems.AddRange(itemColl);
+            PopulateFilteredServices();
+        }
+
+        private void PopulateFilteredServices()
+        {
+            string q = (txtSearch.Text ?? string.Empty).Trim();
             listView.BeginUpdate();
-            listView.Items.AddRange(itemColl.ToArray());
+            listView.Items.Clear();
+            foreach (var li in AllItems)
+            {
+                if (string.IsNullOrEmpty(q)
+                    || (li.Text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                    || (li.SubItems.Count > 1 && li.SubItems[1].Text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                    || (li.SubItems.Count > 2 && li.SubItems[2].Text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0))
+                {
+                    listView.Items.Add(li);
+                }
+            }
             listView.EndUpdate();
+            btnOK.Enabled = listView.SelectedItems.Count > 0;
         }
 
         private void listView_ColumnClick(object sender, ColumnClickEventArgs e)

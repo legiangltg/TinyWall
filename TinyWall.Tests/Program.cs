@@ -40,6 +40,7 @@ namespace pylorak.TinyWall.Tests
             TestPerProcessTrafficMonitorAndSerialization();
             TestWfpInternetworkAddrByteOrder();
             TestSvchostAndRulePresets();
+            TestDirectionSeparationHelpers();
 
             Console.WriteLine();
             Console.WriteLine($"Summary: {Passed} passed, {Failed} failed.");
@@ -242,6 +243,24 @@ namespace pylorak.TinyWall.Tests
             Assert(sr.IsActiveAt(satEarly), "Overnight recurring schedule active past midnight");
             Assert(!sr.IsActiveAt(satLater), "Overnight recurring schedule inactive after end hour");
             Assert(sr.GetEffectiveActionAt(satLater) == ScheduleAction.Unblock, "OutsideBehavior.Opposite returns opposite action");
+
+            // Directional schedule filtering in RuleMatchDiagnostics
+            var dirCfg = new ServerConfiguration();
+            dirCfg.ActiveProfileName = "Default";
+            dirCfg.ActiveProfile.AppExceptions.Add(new FirewallExceptionV3(new ExecutableSubject(@"C:\Apps\dirsched.exe"), new TcpUdpPolicy(true)));
+            dirCfg.ActiveProfile.ScheduledRules.Add(new ScheduledRule(new ExecutableSubject(@"C:\Apps\dirsched.exe"))
+            {
+                Enabled = true,
+                Action = ScheduleAction.Block,
+                Direction = RuleDirection.Out,
+                Kind = ScheduleKind.OnceRange,
+                StartDateTime = DateTime.Now.AddHours(-1),
+                EndDateTime = DateTime.Now.AddHours(1)
+            });
+            var dqOut = new ConnectionDiagnosticQuery { AppPath = @"C:\Apps\dirsched.exe", Protocol = Protocol.TCP, IsInbound = false, RemoteAddress = IPAddress.Parse("1.1.1.1"), RemotePort = 443 };
+            var dqIn = new ConnectionDiagnosticQuery { AppPath = @"C:\Apps\dirsched.exe", Protocol = Protocol.TCP, IsInbound = true, RemoteAddress = IPAddress.Parse("1.1.1.1"), LocalPort = 8080 };
+            Assert(!RuleMatchDiagnostics.Diagnose(dqOut, dirCfg, FirewallMode.Normal).IsAllowed, "Outbound-only schedule blocks Outbound");
+            Assert(RuleMatchDiagnostics.Diagnose(dqIn, dirCfg, FirewallMode.Normal).IsAllowed, "Outbound-only schedule leaves Inbound allowed");
         }
 
         private static void TestBlocklistMergeHelpers()
@@ -362,6 +381,66 @@ namespace pylorak.TinyWall.Tests
 
             RulePresetsHelper.ApplyPreset(cfg, RulePresetKind.VpnKillSwitchOff);
             Assert(cfg.ActiveProfile.BlockedInterfaces.Count == 0, "Preset VpnKillSwitchOff restores interfaces");
+        }
+
+        private static void TestDirectionSeparationHelpers()
+        {
+            string inBadge = Utils.FormatDirectionBadge(RuleDirection.In);
+            string outBadge = Utils.FormatDirectionBadge(RuleDirection.Out);
+            Assert(Utils.IsInboundDirectionText(inBadge) && !Utils.IsOutboundDirectionText(inBadge), "Inbound badge parses cleanly as In only");
+            Assert(Utils.IsOutboundDirectionText(outBadge) && !Utils.IsInboundDirectionText(outBadge), "Outbound badge parses cleanly as Out only");
+
+            var subj = new ExecutableSubject(@"C:\Apps\dirtest.exe");
+            var allowOutOnly = Utils.BuildDirectionalAppException(subj, allow: true, RuleDirection.Out);
+            Utils.SummarizeAppExceptionInOut(allowOutOnly, out _, out _, out _, out int maskOut);
+            Assert(maskOut == Utils.DirMaskOut, "Allow Outbound-only exception reports Outbound-only DirMask");
+
+            var cfg = new ServerConfiguration();
+            cfg.Normalize();
+            cfg.ActiveProfileName = "Default";
+            cfg.ActiveProfile.AppExceptions.Add(allowOutOnly);
+
+            var outQuery = new ConnectionDiagnosticQuery
+            {
+                AppPath = subj.ExecutablePath,
+                Protocol = Protocol.TCP,
+                IsInbound = false,
+                RemoteAddress = IPAddress.Parse("1.1.1.1"),
+                RemotePort = 443
+            };
+            var inQuery = new ConnectionDiagnosticQuery
+            {
+                AppPath = subj.ExecutablePath,
+                Protocol = Protocol.TCP,
+                IsInbound = true,
+                RemoteAddress = IPAddress.Parse("1.1.1.1"),
+                LocalPort = 8080
+            };
+            Assert(RuleMatchDiagnostics.Diagnose(outQuery, cfg, FirewallMode.Normal).IsAllowed, "Allow Outbound-only permits Outbound TCP");
+            Assert(!RuleMatchDiagnostics.Diagnose(inQuery, cfg, FirewallMode.Normal).IsAllowed, "Allow Outbound-only keeps Inbound blocked");
+
+            var blockInOnly = Utils.BuildDirectionalAppException(subj, allow: false, RuleDirection.In);
+            Utils.SummarizeAppExceptionInOut(blockInOnly, out _, out _, out _, out int maskIn);
+            Assert(maskIn == Utils.DirMaskIn, "Block Inbound-only exception reports Inbound-only DirMask");
+
+            // Popup default scope & direction persistence (including "App" index 0 and "InOut")
+            var cs = new ControllerSettings
+            {
+                DefaultPopupRuleScope = "App",
+                DefaultPopupDirection = "InOut"
+            };
+            byte[] rawCs = SerializationHelper.Serialize(cs);
+            var rtCs = SerializationHelper.Deserialize(rawCs, new ControllerSettings());
+            Assert(rtCs.ResolvePopupRuleScope() == PopupRuleScope.App && rtCs.ResolvePopupDirection(RuleDirection.Out) == RuleDirection.InOut,
+                "ControllerSettings preserves Popup default scope App and InOut direction");
+
+            var defCs = new ControllerSettings();
+            Assert(defCs.ResolvePopupRuleScope() == PopupRuleScope.AppAndIpAndPort
+                && defCs.ResolvePopupDirection(RuleDirection.In) == RuleDirection.In
+                && defCs.ResolvePopupDirection(RuleDirection.Out) == RuleDirection.Out
+                && !defCs.TrayLeftClickOpensDashboard
+                && defCs.TrayMiddleClickAction == "Connections",
+                "ControllerSettings defaults to AppAndIpAndPort, Auto direction, and Connections middle-click");
         }
     }
 }

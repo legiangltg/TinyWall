@@ -111,59 +111,60 @@ namespace pylorak.TinyWall
                 Size = new Size(481, 140)
             };
 
-            var lblInbound = new Label { Text = Utils.T("Inbound (In):", "Chiều vào (In):"), Location = new Point(14, 28), AutoSize = true };
+            var lblInbound = new Label { Text = Utils.T("⬇ Inbound (IN):", "⬇ Chiều Vào (IN):"), Location = new Point(14, 28), AutoSize = true };
             cmbInbound = new ComboBox
             {
-                Location = new Point(108, 25),
-                Width = 165,
+                Location = new Point(118, 25),
+                Width = 155,
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
             cmbInbound.Items.AddRange(new object[]
             {
                 Utils.T("Default (inherit)", "Mặc định (kế thừa)"),
-                Utils.T("Allow Inbound", "Cho phép Inbound"),
-                Utils.T("Block Inbound", "Chặn Inbound")
+                Utils.T("⬇ Allow Inbound", "⬇ Cho phép Vào"),
+                Utils.T("⬇ Block Inbound", "⬇ Chặn Vào")
             });
             cmbInbound.SelectedIndex = (int)Rule.InboundAction;
             cmbInbound.SelectedIndexChanged += (_, _) => UpdatePortInputsState();
 
-            var lblInPorts = new Label { Text = Utils.T("Local Ports:", "Cổng nguồn:"), Location = new Point(284, 28), AutoSize = true };
+            var lblInPorts = new Label { Text = Utils.T("Local Ports:", "Cổng máy (Local):"), Location = new Point(280, 28), AutoSize = true };
             txtInboundPorts = new TextBox
             {
-                Location = new Point(358, 25),
-                Width = 108,
+                Location = new Point(378, 25),
+                Width = 88,
                 Text = Rule.InboundPorts
             };
 
-            var lblOutbound = new Label { Text = Utils.T("Outbound (Out):", "Chiều ra (Out):"), Location = new Point(14, 64), AutoSize = true };
+            var lblOutbound = new Label { Text = Utils.T("⬆ Outbound (OUT):", "⬆ Chiều Ra (OUT):"), Location = new Point(14, 64), AutoSize = true };
             cmbOutbound = new ComboBox
             {
-                Location = new Point(108, 61),
-                Width = 165,
+                Location = new Point(118, 61),
+                Width = 155,
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
             cmbOutbound.Items.AddRange(new object[]
             {
                 Utils.T("Default (inherit)", "Mặc định (kế thừa)"),
-                Utils.T("Allow Outbound", "Cho phép Outbound"),
-                Utils.T("Block Outbound", "Chặn Outbound")
+                Utils.T("⬆ Allow Outbound", "⬆ Cho phép Ra"),
+                Utils.T("⬆ Block Outbound", "⬆ Chặn Ra")
             });
             cmbOutbound.SelectedIndex = (int)Rule.OutboundAction;
             cmbOutbound.SelectedIndexChanged += (_, _) => UpdatePortInputsState();
 
-            var lblOutPorts = new Label { Text = Utils.T("Remote Ports:", "Cổng đích:"), Location = new Point(276, 64), AutoSize = true };
+            var lblOutPorts = new Label { Text = Utils.T("Remote Ports:", "Cổng đích (Remote):"), Location = new Point(276, 64), AutoSize = true };
             txtOutboundPorts = new TextBox
             {
-                Location = new Point(358, 61),
-                Width = 108,
+                Location = new Point(378, 61),
+                Width = 88,
                 Text = Rule.OutboundPorts
             };
 
             var lblPortsHint = new Label
             {
-                Text = Utils.T("Ports (optional for TCP/UDP, e.g. 445 or 80,443,8000-8080; empty = all ports).", "Cổng (tùy chọn cho TCP/UDP, vd: 445 hoặc 80,443,8000-8080; để trống = mọi cổng)."),
+                Text = Utils.T("Local = listening port on this PC (Inbound); Remote = target port (Outbound). Empty = all.", "Cổng máy (Local) = cổng lắng nghe khi vào; Cổng đích (Remote) = cổng gọi ra. Để trống = mọi cổng."),
                 Location = new Point(14, 102),
-                AutoSize = true
+                Size = new Size(455, 28),
+                AutoEllipsis = true
             };
 
             grpDirections.Controls.AddRange(new Control[]

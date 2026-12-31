@@ -133,7 +133,7 @@ namespace pylorak.TinyWall
             };
             Utils.SetDoubleBuffering(listRules, true);
             listRules.Columns.Add(Utils.T("Action", "Hành động"), 85);
-            listRules.Columns.Add(Utils.T("Direction", "Chiều"), 85);
+            listRules.Columns.Add(Utils.T("Direction", "Chiều"), 135);
             listRules.Columns.Add(Utils.T("Protocol", "Giao thức"), 85);
             listRules.Columns.Add(Utils.T("Remote IP / CIDR", "IP / CIDR đích"), 160);
             listRules.Columns.Add(Utils.T("Local Ports (In)", "Cổng nội bộ (Vào)"), 115);
@@ -259,12 +259,7 @@ namespace pylorak.TinyWall
                 var li = new ListViewItem(isBlk ? Utils.T("Block", "Chặn") : Utils.T("Allow", "Cho phép")) { Tag = r };
                 if (isBlk)
                     li.BackColor = blkBg;
-                string dirText = r.Direction switch
-                {
-                    RuleDirection.In => Utils.T("In", "Vào"),
-                    RuleDirection.Out => Utils.T("Out", "Ra"),
-                    _ => Utils.T("In & Out", "Vào & Ra")
-                };
+                string dirText = Utils.FormatDirectionBadge(r.Direction);
                 li.SubItems.Add(dirText);
                 li.SubItems.Add(r.Protocol.ToString());
                 li.SubItems.Add(string.IsNullOrWhiteSpace(r.RemoteAddresses) ? "*" : r.RemoteAddresses!);
@@ -368,9 +363,9 @@ namespace pylorak.TinyWall
             y += 32;
             var lblDir = new Label { Text = Utils.T("Direction:", "Chiều:"), Location = new Point(12, y + 3), AutoSize = true };
             var cmbDir = new ComboBox { Location = new Point(150, y), Width = 295, DropDownStyle = ComboBoxStyle.DropDownList };
-            cmbDir.Items.Add(Utils.T("Inbound (In)", "Chiều Vào (In)"));
-            cmbDir.Items.Add(Utils.T("Outbound (Out)", "Chiều Ra (Out)"));
-            cmbDir.Items.Add(Utils.T("In & Out (Both)", "Cả 2 chiều (Vào & Ra)"));
+            cmbDir.Items.Add(Utils.T("⬇ Inbound only (IN)", "⬇ Chỉ Chiều Vào (IN)"));
+            cmbDir.Items.Add(Utils.T("⬆ Outbound only (OUT)", "⬆ Chỉ Chiều Ra (OUT)"));
+            cmbDir.Items.Add(Utils.T("⬍ Both In & Out", "⬍ Cả 2 chiều (Vào & Ra)"));
             cmbDir.SelectedIndex = (target.Direction == RuleDirection.In) ? 0 : ((target.Direction == RuleDirection.Out) ? 1 : 2);
 
             y += 32;
@@ -385,12 +380,20 @@ namespace pylorak.TinyWall
             var txtIp = new TextBox { Location = new Point(150, y), Width = 295, Text = target.RemoteAddresses ?? string.Empty };
 
             y += 32;
-            var lblLocalP = new Label { Text = Utils.T("Local Ports (In):", "Port nội bộ (chiều Vào):"), Location = new Point(12, y + 3), AutoSize = true };
+            var lblLocalP = new Label { Text = Utils.T("⬇ Local Ports (IN):", "⬇ Cổng máy (Chiều Vào):"), Location = new Point(12, y + 3), AutoSize = true };
             var txtLocalP = new TextBox { Location = new Point(150, y), Width = 295, Text = target.LocalPorts ?? string.Empty };
 
             y += 32;
-            var lblRemoteP = new Label { Text = Utils.T("Remote Ports (Out):", "Port đích (chiều Ra):"), Location = new Point(12, y + 3), AutoSize = true };
+            var lblRemoteP = new Label { Text = Utils.T("⬆ Remote Ports (OUT):", "⬆ Cổng đích (Chiều Ra):"), Location = new Point(12, y + 3), AutoSize = true };
             var txtRemoteP = new TextBox { Location = new Point(150, y), Width = 295, Text = target.RemotePorts ?? string.Empty };
+
+            void SyncDirInputs()
+            {
+                txtLocalP.Enabled = cmbDir.SelectedIndex != 1;
+                txtRemoteP.Enabled = cmbDir.SelectedIndex != 0;
+            }
+            cmbDir.SelectedIndexChanged += (_, _) => SyncDirInputs();
+            SyncDirInputs();
 
             y += 32;
             var lblName = new Label { Text = Utils.T("Rule Name:", "Tên mô tả:"), Location = new Point(12, y + 3), AutoSize = true };

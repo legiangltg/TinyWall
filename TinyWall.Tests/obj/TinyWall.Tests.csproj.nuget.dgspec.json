@@ -20,7 +20,7 @@
           "net48"
         ],
         "sources": {
-          "C:\\Users\\LTG\\.nuget\\packages": {}
+          "https://api.nuget.org/v3/index.json": {}
         },
         "frameworks": {
           "net48": {
@@ -69,7 +69,7 @@
           "net48"
         ],
         "sources": {
-          "C:\\Users\\LTG\\.nuget\\packages": {}
+          "https://api.nuget.org/v3/index.json": {}
         },
         "frameworks": {
           "net48": {

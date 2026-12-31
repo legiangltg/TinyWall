@@ -260,11 +260,11 @@ namespace pylorak.TinyWall
                     if (!effAction.HasValue)
                         continue;
 
-                    var schedEx = new FirewallExceptionV3(
+                    var schedEx = Utils.BuildDirectionalAppException(
                         srule.Subject,
-                        effAction.Value == ScheduleAction.Block
-                            ? HardBlockPolicy.Instance
-                            : new TcpUdpPolicy(true));
+                        allow: effAction.Value == ScheduleAction.Unblock,
+                        srule.EffectiveDirection,
+                        $"Schedule {(effAction.Value == ScheduleAction.Block ? "Block" : "Allow")} ({srule.EffectiveDirection})");
                     GetRulesForException(
                         FilterGroup.User,
                         schedEx,

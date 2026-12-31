@@ -1,4 +1,4 @@
-﻿using DarkModeForms;
+using DarkModeForms;
 using Microsoft.Samples.TaskDialog;
 using pylorak.Windows;
 using System;
@@ -103,6 +103,18 @@ namespace pylorak.TinyWall
             cmbTimer.DisplayMember = "Key";
             cmbTimer.ValueMember = "Value";
             cmbTimer.ResumeLayout(true);
+
+            radBlock.Text = Utils.T("Always block all traffic (In & Out)", "Chặn cứng toàn bộ (Cả Chiều Vào & Chiều Ra)");
+            radOnlySpecifiedPorts.Text = Utils.T("Allow only specified In / Out ports below", "Chỉ mở các cổng Chiều Vào / Chiều Ra chỉ định bên dưới");
+            radTcpUdpOut.Text = Utils.T("⬆ Allow Outbound (OUT) UDP & TCP only", "⬆ Chỉ mở Chiều Ra (OUT — TCP & UDP, vẫn chặn Chiều Vào)");
+            radTcpUdpUnrestricted.Text = Utils.T("⬍ Allow Both In & Out (Unrestricted TCP & UDP)", "⬍ Mở Cả 2 chiều (TCP & UDP không giới hạn)");
+            radUnrestricted.Text = Utils.T("⬍ No restrictions (All protocols In & Out)", "⬍ Mở hoàn toàn (Mọi giao thức Cả Vào & Ra)");
+            label9.Text = Utils.T("⬆ Outbound Ports (OUT)", "⬆ Cổng Chiều Ra (OUT)");
+            label10.Text = Utils.T("⬇ Inbound Listen Ports (IN)", "⬇ Cổng Chiều Vào (IN)");
+            label3.Text = Utils.T("Out TCP:", "Ra TCP:");
+            label4.Text = Utils.T("Out UDP:", "Ra UDP:");
+            label7.Text = Utils.T("In TCP:", "Vào TCP:");
+            label8.Text = Utils.T("In UDP:", "Vào UDP:");
         }
 
         private void ApplicationExceptionForm_Load(object sender, EventArgs e)

@@ -785,5 +785,218 @@ namespace pylorak.TinyWall
 
             return ppid;
         }
+
+        internal const int DirMaskIn = 1;
+        internal const int DirMaskOut = 2;
+        internal const int DirMaskInOut = 3;
+
+        internal static bool IsInboundDirectionText(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+            string t = text!.Trim();
+            return string.Equals(t, "In", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(t, "Inbound", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(t, Resources.Messages.TrafficIn, StringComparison.OrdinalIgnoreCase)
+                || (t.IndexOf("Chiều Vào", StringComparison.OrdinalIgnoreCase) >= 0)
+                || (t.IndexOf("Inbound", StringComparison.OrdinalIgnoreCase) >= 0)
+                || (t.IndexOf("(IN)", StringComparison.OrdinalIgnoreCase) >= 0)
+                || t.StartsWith("⬇", StringComparison.Ordinal);
+        }
+
+        internal static bool IsOutboundDirectionText(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+            string t = text!.Trim();
+            return string.Equals(t, "Out", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(t, "Outbound", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(t, Resources.Messages.TrafficOut, StringComparison.OrdinalIgnoreCase)
+                || (t.IndexOf("Chiều Ra", StringComparison.OrdinalIgnoreCase) >= 0)
+                || (t.IndexOf("Outbound", StringComparison.OrdinalIgnoreCase) >= 0)
+                || (t.IndexOf("(OUT)", StringComparison.OrdinalIgnoreCase) >= 0)
+                || t.StartsWith("⬆", StringComparison.Ordinal);
+        }
+
+        internal static string FormatDirectionBadge(RuleDirection dir)
+        {
+            return dir switch
+            {
+                RuleDirection.In => T("⬇ Inbound (IN)", "⬇ Chiều Vào (IN)"),
+                RuleDirection.Out => T("⬆ Outbound (OUT)", "⬆ Chiều Ra (OUT)"),
+                RuleDirection.InOut => T("⬍ Both In & Out", "⬍ Cả Vào & Ra"),
+                _ => string.Empty
+            };
+        }
+
+        internal static string FormatDirectionBadge(string? dirText)
+        {
+            if (IsInboundDirectionText(dirText) && !IsOutboundDirectionText(dirText))
+                return FormatDirectionBadge(RuleDirection.In);
+            if (IsOutboundDirectionText(dirText) && !IsInboundDirectionText(dirText))
+                return FormatDirectionBadge(RuleDirection.Out);
+            if (IsInboundDirectionText(dirText) && IsOutboundDirectionText(dirText))
+                return FormatDirectionBadge(RuleDirection.InOut);
+            return dirText ?? string.Empty;
+        }
+
+        internal static FirewallExceptionV3 BuildDirectionalAppException(ExceptionSubject subject, bool allow, RuleDirection dir, string? ruleName = null)
+        {
+            if (allow)
+            {
+                if (dir == RuleDirection.InOut)
+                    return new FirewallExceptionV3(subject, new TcpUdpPolicy(true));
+
+                var pol = new TcpUdpPolicy(false);
+                if (dir == RuleDirection.In)
+                {
+                    pol.AllowedLocalTcpListenerPorts = "*";
+                    pol.AllowedLocalUdpListenerPorts = "*";
+                }
+                else
+                {
+                    pol.AllowedRemoteTcpConnectPorts = "*";
+                    pol.AllowedRemoteUdpConnectPorts = "*";
+                }
+                return new FirewallExceptionV3(subject, pol);
+            }
+
+            if (dir == RuleDirection.InOut)
+                return new FirewallExceptionV3(subject, HardBlockPolicy.Instance);
+
+            var rpol = new RuleListPolicy();
+            string tag = dir == RuleDirection.In ? "Block Inbound (IN)" : "Block Outbound (OUT)";
+            rpol.Rules.Add(new RuleDef(Guid.NewGuid(), FilterGroup.User, string.IsNullOrEmpty(ruleName) ? tag : ruleName!, subject, RuleAction.Block, dir, Protocol.Any, 0));
+            return new FirewallExceptionV3(subject, rpol);
+        }
+
+        internal static void SummarizeAppExceptionInOut(FirewallExceptionV3 ex, out string inSummary, out string outSummary, out string details, out int dirMask)
+        {
+            if (ex.Policy.PolicyType == PolicyType.HardBlock)
+            {
+                inSummary = T("✖ Block All", "✖ Chặn (Block)");
+                outSummary = T("✖ Block All", "✖ Chặn (Block)");
+                details = T("All ports (In & Out)", "Mọi cổng (Vào & Ra)");
+                dirMask = DirMaskInOut;
+                return;
+            }
+
+            if (ex.Policy is TcpUdpPolicy tp)
+            {
+                var inParts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(tp.AllowedLocalTcpListenerPorts)) inParts.Add($"TCP:{tp.AllowedLocalTcpListenerPorts}");
+                if (!string.IsNullOrWhiteSpace(tp.AllowedLocalUdpListenerPorts)) inParts.Add($"UDP:{tp.AllowedLocalUdpListenerPorts}");
+
+                var outParts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(tp.AllowedRemoteTcpConnectPorts)) outParts.Add($"TCP:{tp.AllowedRemoteTcpConnectPorts}");
+                if (!string.IsNullOrWhiteSpace(tp.AllowedRemoteUdpConnectPorts)) outParts.Add($"UDP:{tp.AllowedRemoteUdpConnectPorts}");
+
+                bool hasIn = inParts.Count > 0;
+                bool hasOut = outParts.Count > 0;
+                inSummary = hasIn ? T($"✔ Allow ({string.Join(", ", inParts)})", $"✔ Mở ({string.Join(", ", inParts)})") : T("— Default Block", "— Mặc định (Chặn)");
+                outSummary = hasOut ? T($"✔ Allow ({string.Join(", ", outParts)})", $"✔ Mở ({string.Join(", ", outParts)})") : T("— Default Block", "— Mặc định (Chặn)");
+                details = tp.LocalNetworkOnly ? T("LAN Only", "Chỉ mạng LAN") : (hasIn || hasOut ? T("TCP/UDP Exception", "Ngoại lệ TCP/UDP") : "*");
+                dirMask = (hasIn ? DirMaskIn : 0) | (hasOut ? DirMaskOut : 0);
+                if (dirMask == 0) dirMask = DirMaskInOut;
+                return;
+            }
+
+            if (ex.Policy is RuleListPolicy rp)
+            {
+                int inAllow = 0, inBlock = 0, outAllow = 0, outBlock = 0;
+                var detailItems = new List<string>();
+                foreach (var r in rp.Rules)
+                {
+                    bool rIn = r.Direction == RuleDirection.In || r.Direction == RuleDirection.InOut;
+                    bool rOut = r.Direction == RuleDirection.Out || r.Direction == RuleDirection.InOut;
+                    if (rIn) { if (r.Action == RuleAction.Block) inBlock++; else inAllow++; }
+                    if (rOut) { if (r.Action == RuleAction.Block) outBlock++; else outAllow++; }
+
+                    string dirS = FormatDirectionBadge(r.Direction);
+                    string actS = r.Action == RuleAction.Block ? "Block" : "Allow";
+                    var p = new List<string> { actS, dirS, r.Protocol.ToString() };
+                    if (!string.IsNullOrEmpty(r.RemoteAddresses)) p.Add($"IP:{r.RemoteAddresses}");
+                    if (!string.IsNullOrEmpty(r.LocalPorts)) p.Add($"Local:{r.LocalPorts}");
+                    if (!string.IsNullOrEmpty(r.RemotePorts)) p.Add($"Remote:{r.RemotePorts}");
+                    detailItems.Add(string.Join(" ", p));
+                }
+
+                string SummarizeSide(int allows, int blocks)
+                {
+                    if (allows > 0 && blocks > 0) return T($"Mixed (+{allows}/-{blocks})", $"Hỗn hợp (+{allows}/-{blocks})");
+                    if (blocks > 0) return T($"✖ Block ({blocks})", $"✖ Chặn ({blocks})");
+                    if (allows > 0) return T($"✔ Allow ({allows})", $"✔ Mở ({allows})");
+                    return T("— Default", "— Mặc định");
+                }
+
+                inSummary = SummarizeSide(inAllow, inBlock);
+                outSummary = SummarizeSide(outAllow, outBlock);
+                details = detailItems.Count > 0 ? string.Join("; ", detailItems) : "*";
+                dirMask = ((inAllow + inBlock) > 0 ? DirMaskIn : 0) | ((outAllow + outBlock) > 0 ? DirMaskOut : 0);
+                if (dirMask == 0) dirMask = DirMaskInOut;
+                return;
+            }
+
+            inSummary = T("✔ Unrestricted", "✔ Mở toàn bộ");
+            outSummary = T("✔ Unrestricted", "✔ Mở toàn bộ");
+            details = "*";
+            dirMask = DirMaskInOut;
+        }
+
+        internal static RuleDirection? PromptDirectionChoice(System.Windows.Forms.IWin32Window owner, string title, string subtitle)
+        {
+            using var dlg = new System.Windows.Forms.Form
+            {
+                Text = title,
+                Icon = Resources.Icons.firewall,
+                FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                StartPosition = System.Windows.Forms.FormStartPosition.CenterParent,
+                ClientSize = new System.Drawing.Size(420, 178)
+            };
+            SetRightToLeft(dlg);
+
+            var lbl = new System.Windows.Forms.Label
+            {
+                Text = subtitle,
+                Location = new System.Drawing.Point(14, 12),
+                Size = new System.Drawing.Size(392, 34),
+                AutoEllipsis = true
+            };
+            var rbIn = new System.Windows.Forms.RadioButton
+            {
+                Text = T("⬇ Inbound only (IN — external -> this PC)", "⬇ Chỉ Chiều Vào (IN — từ ngoài kết nối vào máy này)"),
+                Location = new System.Drawing.Point(18, 52),
+                AutoSize = true,
+                Checked = true
+            };
+            var rbOut = new System.Windows.Forms.RadioButton
+            {
+                Text = T("⬆ Outbound only (OUT — this PC -> outside)", "⬆ Chỉ Chiều Ra (OUT — từ máy này kết nối ra ngoài)"),
+                Location = new System.Drawing.Point(18, 78),
+                AutoSize = true
+            };
+            var rbBoth = new System.Windows.Forms.RadioButton
+            {
+                Text = T("⬍ Both Inbound & Outbound (In & Out)", "⬍ Cả 2 chiều (Chiều Vào & Chiều Ra)"),
+                Location = new System.Drawing.Point(18, 104),
+                AutoSize = true
+            };
+
+            var btnOk = new System.Windows.Forms.Button { Text = T("Continue", "Tiếp tục"), DialogResult = System.Windows.Forms.DialogResult.OK, Location = new System.Drawing.Point(226, 136), Size = new System.Drawing.Size(90, 28) };
+            var btnCancel = new System.Windows.Forms.Button { Text = T("Cancel", "Hủy"), DialogResult = System.Windows.Forms.DialogResult.Cancel, Location = new System.Drawing.Point(322, 136), Size = new System.Drawing.Size(84, 28) };
+            dlg.AcceptButton = btnOk;
+            dlg.CancelButton = btnCancel;
+            dlg.Controls.AddRange(new System.Windows.Forms.Control[] { lbl, rbIn, rbOut, rbBoth, btnOk, btnCancel });
+            if (IsDarkModeActive(ActiveConfig.Controller))
+                _ = new DarkModeForms.DarkModeCS(dlg, false) { ColorMode = DarkModeForms.DarkModeCS.DisplayMode.DarkMode };
+
+            if (dlg.ShowDialog(owner) != System.Windows.Forms.DialogResult.OK)
+                return null;
+            if (rbIn.Checked) return RuleDirection.In;
+            if (rbOut.Checked) return RuleDirection.Out;
+            return RuleDirection.InOut;
+        }
     }
 }

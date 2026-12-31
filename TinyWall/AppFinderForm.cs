@@ -18,6 +18,8 @@ namespace pylorak.TinyWall
         private Size IconSize = new((int)Math.Round(16 * Utils.DpiScalingFactor), (int)Math.Round(16 * Utils.DpiScalingFactor));
         private readonly DarkModeCS? DarkMode;
         private readonly WmPaintFilter? ListRepaintFilter;
+        private readonly List<ListViewItem> AllFoundItems = new();
+        private readonly TextBox txtSearch;
 
         internal List<FirewallExceptionV3> SelectedExceptions { get; } = new List<FirewallExceptionV3>();
 
@@ -25,6 +27,28 @@ namespace pylorak.TinyWall
         {
             InitializeComponent();
             Utils.SetRightToLeft(this);
+
+            int searchTop = list.Top;
+            int barHeight = 28;
+            list.Top += barHeight;
+            list.Height = Math.Max(100, list.Height - barHeight);
+
+            var lblSearch = new Label
+            {
+                Text = Utils.T("Filter:", "Tìm:"),
+                Location = new Point(list.Left, searchTop + 3),
+                AutoSize = true
+            };
+            txtSearch = new TextBox
+            {
+                Location = new Point(list.Left + 46, searchTop),
+                Width = Math.Max(160, list.Width - 46),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            txtSearch.TextChanged += (_, _) => PopulateFilteredApps();
+            this.Controls.Add(lblSearch);
+            this.Controls.Add(txtSearch);
+
             if (Utils.IsDarkModeActive(ActiveConfig.Controller))
             {
                 this.DarkMode = new(this, false) { ColorMode = DarkModeCS.DisplayMode.DarkMode };
@@ -36,7 +60,7 @@ namespace pylorak.TinyWall
             this.btnOK.Image = GlobalInstances.ApplyBtnIcon;
             this.btnStartDetection.Image = GlobalInstances.ApplyBtnIcon;
 
-            btnSelectImportant.Visible = false;
+            btnSelectImportant.Visible = true;
             ListViewSortHelper.Attach(list, null, this.IconList);
         }
 
@@ -46,6 +70,7 @@ namespace pylorak.TinyWall
             {
                 btnStartDetection.Text = Resources.Messages.Stop;
                 this.btnStartDetection.Image = GlobalInstances.CancelBtnIcon;
+                AllFoundItems.Clear();
                 list.Items.Clear();
 
                 RunSearch = true;
@@ -254,9 +279,9 @@ namespace pylorak.TinyWall
         private void AddRecognizedAppToList(DatabaseClasses.Application app, string path)
         {
             // Check if we've already added this application
-            for (int i = 0; i < list.Items.Count; ++i)
+            for (int i = 0; i < AllFoundItems.Count; ++i)
             {
-                if (((DatabaseClasses.Application)list.Items[i].Tag).Name.Equals(app.Name))
+                if (((DatabaseClasses.Application)AllFoundItems[i].Tag).Name.Equals(app.Name))
                     return;
             }
 
@@ -272,7 +297,27 @@ namespace pylorak.TinyWall
                 Checked = app.HasFlag("TWUI:Recommended")
             };
 
-            list.Items.Add(li);
+            AllFoundItems.Add(li);
+            if (MatchesAppFilter(li))
+                list.Items.Add(li);
+        }
+
+        private bool MatchesAppFilter(ListViewItem li)
+        {
+            string q = (txtSearch.Text ?? string.Empty).Trim();
+            return string.IsNullOrEmpty(q) || (li.Text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        private void PopulateFilteredApps()
+        {
+            list.BeginUpdate();
+            list.Items.Clear();
+            foreach (var li in AllFoundItems)
+            {
+                if (MatchesAppFilter(li))
+                    list.Items.Add(li);
+            }
+            list.EndUpdate();
         }
 
         private void WaitForThread()
@@ -289,7 +334,7 @@ namespace pylorak.TinyWall
 
         private void btnSelectImportant_Click(object sender, EventArgs e)
         {
-            foreach (ListViewItem li in list.Items)
+            foreach (ListViewItem li in AllFoundItems)
             {
                 var app = (DatabaseClasses.Application)li.Tag;
                 if (app.HasFlag("TWUI:Recommended"))
@@ -318,7 +363,7 @@ namespace pylorak.TinyWall
             WaitForThread();
 
             // Populate settings
-            foreach (ListViewItem li in list.Items)
+            foreach (ListViewItem li in AllFoundItems)
             {
                 if (li.Checked)
                 {

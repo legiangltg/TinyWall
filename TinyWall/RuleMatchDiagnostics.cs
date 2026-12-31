@@ -89,7 +89,7 @@ namespace pylorak.TinyWall
             DateTime now = DateTime.Now;
             foreach (var sr in profile.ScheduledRules)
             {
-                if (!sr.Enabled || !SubjectMatchesQuery(sr.Subject, q))
+                if (!sr.Enabled || !DirectionMatches(sr.EffectiveDirection, q.IsInbound) || !SubjectMatchesQuery(sr.Subject, q))
                     continue;
 
                 bool? effAllow = sr.IsActiveAt(now)
@@ -100,7 +100,8 @@ namespace pylorak.TinyWall
                 {
                     ulong w = effAllow.Value ? 6400000UL : 6500000UL;
                     string act = effAllow.Value ? Utils.T("Allow", "Mở chặn") : Utils.T("Block", "Chặn");
-                    matches.Add((w, effAllow.Value, Utils.T($"Schedule: {sr.Subject} -> {act} ({sr.FormatScheduleSummary()}) [Weight: {w:N0}]", $"Lịch trình: {sr.Subject} -> {act} ({sr.FormatScheduleSummary()}) [Trọng số: {w:N0}]"), null, null, sr, 0));
+                    string dirBadge = Utils.FormatDirectionBadge(sr.EffectiveDirection);
+                    matches.Add((w, effAllow.Value, Utils.T($"Schedule: {sr.Subject} [{dirBadge}] -> {act} ({sr.FormatScheduleSummary()}) [Weight: {w:N0}]", $"Lịch trình: {sr.Subject} [{dirBadge}] -> {act} ({sr.FormatScheduleSummary()}) [Trọng số: {w:N0}]"), null, null, sr, 0));
                 }
             }
 
@@ -254,6 +255,11 @@ namespace pylorak.TinyWall
                 default:
                     return false;
             }
+        }
+
+        private static bool DirectionMatches(RuleDirection dir, bool isInbound)
+        {
+            return (dir == RuleDirection.InOut) || (isInbound ? (dir == RuleDirection.In) : (dir == RuleDirection.Out));
         }
 
         private static bool ProtocolMatches(Protocol ruleProto, Protocol queryProto)

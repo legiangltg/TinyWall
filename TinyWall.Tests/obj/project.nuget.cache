@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "dgSpecHash": "0VqYzAXDdoc=",
+  "dgSpecHash": "s1+QaC54EyU=",
   "success": true,
   "projectFilePath": "H:\\github\\TinyWall\\TinyWall.Tests\\TinyWall.Tests.csproj",
   "expectedPackageFiles": [
@@ -14,5 +14,15 @@
     "C:\\Users\\LTG\\.nuget\\packages\\system.threading.tasks.extensions\\4.5.4\\system.threading.tasks.extensions.4.5.4.nupkg.sha512",
     "C:\\Users\\LTG\\.nuget\\packages\\system.valuetuple\\4.5.0\\system.valuetuple.4.5.0.nupkg.sha512"
   ],
-  "logs": []
+  "logs": [
+    {
+      "code": "NU1900",
+      "level": "Warning",
+      "message": "Error occurred while getting package vulnerability data: Unable to load the service index for source https://api.nuget.org/v3/index.json.",
+      "projectPath": "H:\\github\\TinyWall\\TinyWall.Tests\\TinyWall.Tests.csproj",
+      "warningLevel": 1,
+      "filePath": "H:\\github\\TinyWall\\TinyWall.Tests\\TinyWall.Tests.csproj",
+      "targetGraphs": []
+    }
+  ]
 }

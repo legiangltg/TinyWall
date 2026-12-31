@@ -34,6 +34,7 @@ namespace pylorak.TinyWall
         private readonly CheckBox chkShowClosed;
         private readonly CheckBox chkShowInternet;
         private readonly CheckBox chkShowLocal;
+        private readonly ComboBox cmbDirectionFilter;
         private readonly TextBox txtSearch;
         private readonly ComboBox cmbRetention;
         private readonly Button btnPruneOld;
@@ -75,7 +76,15 @@ namespace pylorak.TinyWall
             ctxMenu = new ContextMenuStrip();
             var mnuRuleBuilder = new ToolStripMenuItem(Utils.T("Create Rule (App / IP / Port / Combined)...", "Tạo quy tắc Allow / Block (App, IP, Port, Kết hợp)..."), GlobalInstances.ApplyBtnIcon);
             mnuRuleBuilder.Click += (_, _) => OpenRuleBuilderForSelected();
-            var mnuBlockIp = new ToolStripMenuItem(Utils.T("Block Remote IP(s) (In & Out)...", "Chặn IP đích (Vào & Ra)..."), Resources.Icons.remove);
+            var mnuAllowAppOut = new ToolStripMenuItem(Utils.T("⬆ Allow App Outbound Only (OUT)", "⬆ Mở App Chỉ Chiều Ra (OUT)"), GlobalInstances.ApplyBtnIcon);
+            mnuAllowAppOut.Click += (_, _) => ApplyDirectionalAppAction(allow: true, RuleDirection.Out);
+            var mnuAllowAppIn = new ToolStripMenuItem(Utils.T("⬇ Allow App Inbound Only (IN)", "⬇ Mở App Chỉ Chiều Vào (IN)"), GlobalInstances.ApplyBtnIcon);
+            mnuAllowAppIn.Click += (_, _) => ApplyDirectionalAppAction(allow: true, RuleDirection.In);
+            var mnuBlockAppOut = new ToolStripMenuItem(Utils.T("⬆ Block App Outbound Only (OUT)", "⬆ Chặn App Chỉ Chiều Ra (OUT)"), Resources.Icons.remove);
+            mnuBlockAppOut.Click += (_, _) => ApplyDirectionalAppAction(allow: false, RuleDirection.Out);
+            var mnuBlockAppIn = new ToolStripMenuItem(Utils.T("⬇ Block App Inbound Only (IN)", "⬇ Chặn App Chỉ Chiều Vào (IN)"), Resources.Icons.remove);
+            mnuBlockAppIn.Click += (_, _) => ApplyDirectionalAppAction(allow: false, RuleDirection.In);
+            var mnuBlockIp = new ToolStripMenuItem(Utils.T("Block Remote IP(s) (Choose In / Out / Both)...", "Chặn IP đích (Chọn Vào / Ra / Cả 2)..."), Resources.Icons.remove);
             mnuBlockIp.Click += (_, _) => BlockSelectedRemoteIps();
             var mnuLookupIp = new ToolStripMenuItem(Utils.T("Lookup IP Info (Geo / ISP)...", "Tra cứu thông tin IP (Vị trí / ISP)..."), Resources.Icons.info);
             mnuLookupIp.Click += async (_, _) => await LookupSelectedIpInfoAsync();
@@ -94,7 +103,10 @@ namespace pylorak.TinyWall
             mnuOpenFolder.Click += (_, _) => OpenFirstSelectedFolder();
             ctxMenu.Items.AddRange(new ToolStripItem[]
             {
-                mnuRuleBuilder, mnuBlockIp, mnuLookupIp, mnuOpenManager,
+                mnuRuleBuilder,
+                mnuAllowAppOut, mnuAllowAppIn,
+                mnuBlockAppOut, mnuBlockAppIn,
+                mnuBlockIp, mnuLookupIp, mnuOpenManager,
                 new ToolStripSeparator(),
                 mnuDelete,
                 new ToolStripSeparator(),
@@ -220,7 +232,7 @@ namespace pylorak.TinyWall
             AddColumn("colHistDstPort", Utils.T("Remote port", "Cổng đích"), 75);
             AddColumn("colHistRemoteAddress", Utils.T("Remote address", "Địa chỉ đích"), 135);
             AddColumn("colHistNetwork", Utils.T("Network", "Mạng"), 80);
-            AddColumn("colHistDirection", Utils.T("Direction", "Chiều"), 65);
+            AddColumn("colHistDirection", Utils.T("Direction", "Chiều"), 130);
             AddColumn("colHistReason", Utils.T("Reason", "Lý do"), 155);
             AddColumn("colHistUserName", Utils.T("Username", "Người dùng"), 135);
             AddColumn("colHistCommandLine", Utils.T("Command line", "Dòng lệnh"), 240);
@@ -234,14 +246,19 @@ namespace pylorak.TinyWall
                 bool single = list.SelectedIndices.Count == 1;
                 mnuRuleBuilder.Enabled = single;
                 bool anyValidIp = false;
+                bool anyValidApp = false;
                 foreach (int idx in list.SelectedIndices)
                 {
-                    if ((idx >= 0) && (idx < FilteredEntries.Count) && TryParseRemoteIp(FilteredEntries[idx].RemoteAddress, out _))
+                    if ((idx >= 0) && (idx < FilteredEntries.Count))
                     {
-                        anyValidIp = true;
-                        break;
+                        var fe = FilteredEntries[idx];
+                        if (!anyValidIp && TryParseRemoteIp(fe.RemoteAddress, out _))
+                            anyValidIp = true;
+                        if (!anyValidApp && !string.IsNullOrEmpty(fe.AppPath) && !string.Equals(fe.AppPath, "System", StringComparison.OrdinalIgnoreCase))
+                            anyValidApp = true;
                     }
                 }
+                mnuAllowAppOut.Enabled = mnuAllowAppIn.Enabled = mnuBlockAppOut.Enabled = mnuBlockAppIn.Enabled = anyValidApp;
                 mnuBlockIp.Enabled = anyValidIp;
                 mnuLookupIp.Enabled = single && TryParseRemoteIp(FilteredEntries[list.SelectedIndices[0]].RemoteAddress, out _);
                 mnuCopyRemote.Enabled = single;
@@ -260,17 +277,33 @@ namespace pylorak.TinyWall
             };
             Utils.SetDoubleBuffering(list, true);
 
-            chkShowBlocked = new CheckBox { Text = Utils.T("Show Blocked", "Hiện đã chặn"), Location = new Point(12, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            chkShowClosed = new CheckBox { Text = Utils.T("Show Closed", "Hiện đã đóng"), Location = new Point(122, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            chkShowInternet = new CheckBox { Text = Utils.T("Show Internet", "Hiện Internet"), Location = new Point(226, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            chkShowLocal = new CheckBox { Text = Utils.T("Show Local", "Hiện nội bộ"), Location = new Point(332, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            chkShowBlocked = new CheckBox { Text = Utils.T("Blocked", "Đã chặn"), Location = new Point(12, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            chkShowClosed = new CheckBox { Text = Utils.T("Closed", "Đã đóng"), Location = new Point(92, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            chkShowInternet = new CheckBox { Text = Utils.T("Internet", "Internet"), Location = new Point(172, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            chkShowLocal = new CheckBox { Text = Utils.T("Local", "Nội bộ"), Location = new Point(252, 456), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
             chkShowBlocked.CheckedChanged += FilterChanged;
             chkShowClosed.CheckedChanged += FilterChanged;
             chkShowInternet.CheckedChanged += FilterChanged;
             chkShowLocal.CheckedChanged += FilterChanged;
 
-            var lblSearch = new Label { Text = Utils.T("Search:", "Tìm kiếm:"), Location = new Point(436, 458), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            txtSearch = new TextBox { Location = new Point(490, 454), Width = 254, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
+            cmbDirectionFilter = new ComboBox
+            {
+                Location = new Point(326, 454),
+                Width = 148,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+            };
+            cmbDirectionFilter.Items.AddRange(new object[]
+            {
+                Utils.T("All directions", "Tất cả chiều"),
+                Utils.T("⬇ Inbound (IN)", "⬇ Chiều Vào (IN)"),
+                Utils.T("⬆ Outbound (OUT)", "⬆ Chiều Ra (OUT)")
+            });
+            cmbDirectionFilter.SelectedIndex = 0;
+            cmbDirectionFilter.SelectedIndexChanged += FilterChanged;
+
+            var lblSearch = new Label { Text = Utils.T("Search:", "Tìm:"), Location = new Point(482, 458), AutoSize = true, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            txtSearch = new TextBox { Location = new Point(522, 454), Width = 222, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
             txtSearch.TextChanged += FilterChanged;
 
             var lblRetention = new Label
@@ -400,7 +433,7 @@ namespace pylorak.TinyWall
                 lblDay, cmbDay, btnNewerDay, btnOlderDay,
                 btnPrevPage, lblPageInfo, btnNextPage, lblTotalAll,
                 list, chkShowBlocked, chkShowClosed, chkShowInternet, chkShowLocal,
-                lblSearch, txtSearch, lblRetention, cmbRetention, btnPruneOld, lblStatus,
+                cmbDirectionFilter, lblSearch, txtSearch, lblRetention, cmbRetention, btnPruneOld, lblStatus,
                 btnStats, btnExportCsv, btnDeleteSelected, btnClearAll, btnRefresh, btnClose
             });
 
@@ -676,6 +709,12 @@ namespace pylorak.TinyWall
                         continue;
                 }
 
+                int dirMode = cmbDirectionFilter.SelectedIndex;
+                if (dirMode == 1 && !Utils.IsInboundDirectionText(entry.Direction))
+                    continue;
+                if (dirMode == 2 && !Utils.IsOutboundDirectionText(entry.Direction))
+                    continue;
+
                 if (hasQuery && !MatchesQuery(entry, query))
                     continue;
 
@@ -779,7 +818,7 @@ namespace pylorak.TinyWall
             li.SubItems.Add(entry.RemotePort.ToString(CultureInfo.InvariantCulture).PadLeft(5));
             li.SubItems.Add(entry.RemoteAddress);
             li.SubItems.Add(entry.Network);
-            li.SubItems.Add(entry.Direction);
+            li.SubItems.Add(Utils.FormatDirectionBadge(entry.Direction));
             li.SubItems.Add(entry.Reason);
             li.SubItems.Add(entry.UserName);
             li.SubItems.Add(entry.CommandLine);
@@ -791,9 +830,16 @@ namespace pylorak.TinyWall
             if (IsLoading)
                 return;
 
+            int inCount = 0, outCount = 0;
+            foreach (var f in FilteredEntries)
+            {
+                if (Utils.IsInboundDirectionText(f.Direction)) inCount++;
+                else if (Utils.IsOutboundDirectionText(f.Direction)) outCount++;
+            }
+
             lblStatus.Text = Utils.T(
-                $"Day total: {CurrentDayTotalCount:N0}   |   Loaded: {AllEntries.Count:N0}   |   Showing: {FilteredEntries.Count:N0}   |   Selected: {list.SelectedIndices.Count:N0}",
-                $"Trong ngày: {CurrentDayTotalCount:N0}   |   Đã tải: {AllEntries.Count:N0}   |   Đang hiện: {FilteredEntries.Count:N0}   |   Đã chọn: {list.SelectedIndices.Count:N0}");
+                $"Day: {CurrentDayTotalCount:N0} | Shown: {FilteredEntries.Count:N0} (⬇In:{inCount:N0} / ⬆Out:{outCount:N0}) | Selected: {list.SelectedIndices.Count:N0}",
+                $"Ngày: {CurrentDayTotalCount:N0} | Hiện: {FilteredEntries.Count:N0} (⬇Vào:{inCount:N0} / ⬆Ra:{outCount:N0}) | Chọn: {list.SelectedIndices.Count:N0}");
             UpdatePaginationControls();
         }
 
@@ -977,8 +1023,7 @@ namespace pylorak.TinyWall
             var h = FilteredEntries[list.SelectedIndices[0]];
             string pUpper = (h.Protocol ?? string.Empty).Trim().ToUpperInvariant();
             Protocol proto = pUpper == "TCP" ? Protocol.TCP : (pUpper == "UDP" ? Protocol.UDP : Protocol.TcpUdp);
-            bool isInbound = string.Equals(h.Direction, "In", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(h.Direction, Resources.Messages.TrafficIn, StringComparison.OrdinalIgnoreCase);
+            bool isInbound = Utils.IsInboundDirectionText(h.Direction);
 
             TryParseRemoteIp(h.RemoteAddress, out IPAddress? rIp);
             var logEntry = new FirewallLogEntry
@@ -1011,17 +1056,39 @@ namespace pylorak.TinyWall
             if (ips.Count == 0)
                 return;
 
-            if (MessageBox.Show(
+            var chosenDir = Utils.PromptDirectionChoice(
                 this,
-                Utils.T($"Add {ips.Count} IP(s) to Blocklist (In & Out)?\r\n{string.Join(", ", ips)}", $"Thêm {ips.Count} IP vào danh sách chặn (Vào & Ra)?\r\n{string.Join(", ", ips)}"),
-                Resources.Messages.TinyWall,
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question) != DialogResult.Yes)
-            {
+                Utils.T("Block Remote IP by Direction - TinyWall", "Chặn IP đích theo Chiều - TinyWall"),
+                Utils.T($"Block {ips.Count} IP(s): {string.Join(", ", ips)}", $"Chọn chiều chặn cho {ips.Count} IP: {string.Join(", ", ips)}"));
+            if (!chosenDir.HasValue)
                 return;
+
+            Controller.AddIpsWithDirection(ips, allow: false, chosenDir.Value, "History Block IP");
+        }
+
+        private void ApplyDirectionalAppAction(bool allow, RuleDirection dir)
+        {
+            if (list.SelectedIndices.Count == 0 || !Controller.EnsureUnlockedServer())
+                return;
+
+            var exceptions = new List<FirewallExceptionV3>();
+            foreach (int idx in list.SelectedIndices)
+            {
+                if (idx < 0 || idx >= FilteredEntries.Count)
+                    continue;
+                string appPath = FilteredEntries[idx].AppPath;
+                if (string.IsNullOrEmpty(appPath) || string.Equals(appPath, "System", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var subj = new ExecutableSubject(appPath);
+                if (!exceptions.Any(ex => ex.Subject.Equals(subj)))
+                    exceptions.Add(Utils.BuildDirectionalAppException(subj, allow, dir));
             }
 
-            Controller.AddIpsToCustomBlocklist(ips);
+            if (exceptions.Count == 0)
+                return;
+
+            Controller.AddExceptions(exceptions, false);
         }
 
         private async System.Threading.Tasks.Task LookupSelectedIpInfoAsync()
