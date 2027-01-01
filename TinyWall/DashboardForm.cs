@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Windows.Forms;
 
 namespace pylorak.TinyWall
@@ -15,6 +16,7 @@ namespace pylorak.TinyWall
         private readonly TinyWallController Controller;
         private readonly DarkModeCS? DarkMode;
         private readonly WmPaintFilter? MutedPaintFilter;
+        private readonly WmPaintFilter? RecentPaintFilter;
         private readonly System.Windows.Forms.Timer RefreshTimer;
 
         private readonly Panel pnlStatusHeader;
@@ -29,6 +31,17 @@ namespace pylorak.TinyWall
         private readonly Label lblRulesSummary;
         private readonly Button btnOpenQueue;
 
+        private readonly CheckBox chkBlockLanInRdp;
+        private readonly CheckBox chkBlockInetInRdp;
+        private readonly ComboBox cmbLanOutPolicy;
+        private readonly ComboBox cmbInetOutPolicy;
+
+        private readonly TabControl tabBottom;
+        private readonly TabPage tabRecentBlocked;
+        private readonly TabPage tabMutedApps;
+        private readonly ListView listRecentBlocked;
+        private string LastRecentSignature = string.Empty;
+
         private readonly ListView listMuted;
         private readonly Button btnUnmuteSelected;
         private readonly Button btnUnmuteAll;
@@ -39,8 +52,6 @@ namespace pylorak.TinyWall
         {
             FirewallMode.Normal,
             FirewallMode.Learning,
-            FirewallMode.LanOnly,
-            FirewallMode.AllowOutgoing,
             FirewallMode.BlockAll,
             FirewallMode.WindowsFirewall
         };
@@ -54,8 +65,8 @@ namespace pylorak.TinyWall
             this.Text = Utils.T("TinyWall Control Center - Dashboard", "TinyWall - Bảng điều khiển trung tâm");
             this.Icon = Resources.Icons.firewall;
             this.StartPosition = FormStartPosition.CenterScreen;
-            this.ClientSize = new Size(860, 560);
-            this.MinimumSize = new Size(760, 500);
+            this.ClientSize = new Size(860, 650);
+            this.MinimumSize = new Size(760, 560);
             Utils.SetRightToLeft(this);
 
             // Top status banner
@@ -157,8 +168,6 @@ namespace pylorak.TinyWall
             {
                 Utils.T("Normal (Recommended)", "Normal (Khuyên dùng)"),
                 Utils.T("Learning Mode", "Chế độ Học"),
-                Utils.T("LAN Only", "Chỉ mạng LAN"),
-                Utils.T("Allow Out / Block In", "Mở Ra / Chặn Vào"),
                 Utils.T("Block All", "Chặn tất cả"),
                 Utils.T("Windows Default", "Tắt (Dùng WinFW)")
             };
@@ -169,8 +178,8 @@ namespace pylorak.TinyWall
                 var btn = new Button
                 {
                     Text = modeLabels[i],
-                    Location = new Point(12 + i * 136, 24),
-                    Size = new Size(130, 32),
+                    Location = new Point(12 + i * 204, 24),
+                    Size = new Size(198, 32),
                     UseVisualStyleBackColor = true
                 };
                 btn.Click += (_, _) =>
@@ -233,15 +242,15 @@ namespace pylorak.TinyWall
 
             var quickActions = new (string Label, Action Handler)[]
             {
-                (Utils.T("Rules && Block Manager...", "Quản lý Quy tắc && Chặn..."), () => Controller.ShowBlockedManager(0)),
+                (Utils.T("⬇ Inbound Rules...", "⬇ Inbound Rules (Chiều Vào)..."), () => Controller.ShowBlockedManager(BlockedManagerForm.NAV_INBOUND)),
+                (Utils.T("⬆ Outbound Rules...", "⬆ Outbound Rules (Chiều Ra)..."), () => Controller.ShowBlockedManager(BlockedManagerForm.NAV_OUTBOUND)),
                 (Utils.T("Live Connections...", "Kết nối trực tiếp..."), () => Controller.ShowConnections()),
                 (Utils.T("Connection History...", "Lịch sử kết nối..."), () => Controller.ShowConnectionHistory()),
                 (Utils.T("Traffic && Block Stats...", "Thống kê lưu lượng..."), () => Controller.ShowStatistics()),
                 (Utils.T("Schedules (In/Out)...", "Lịch trình (Vào/Ra)..."), () => Controller.ShowSchedules()),
-                (Utils.T("LAN Manager...", "Quản lý mạng LAN..."), () => Controller.ShowLanManager()),
+                (Utils.T("LAN && Remote Ports...", "Mạng LAN && Cổng Remote..."), () => Controller.ShowLanManager()),
                 (Utils.T("Edit Blocklists...", "Soạn Blocklists..."), () => Controller.ShowBlocklistEditor()),
-                (Utils.T("Default Remote Ports...", "Cổng Remote mặc định..."), () => Controller.ShowFirstRunPorts()),
-                (Utils.T("Whitelist Running App...", "Mở chặn App đang chạy..."), () => Controller.ShowWhitelistByProcess()),
+                (Utils.T("Interfaces && Kernel...", "Card mạng && Cờ Kernel..."), () => Controller.ShowBlockedManager(BlockedManagerForm.NAV_KERNEL)),
                 (Utils.T("Settings...", "Cài đặt hệ thống..."), () => Controller.ShowSettings())
             };
 
@@ -265,26 +274,196 @@ namespace pylorak.TinyWall
                 grpActions.Controls.Add(btn);
             }
 
-            // Muted popup apps panel
-            var grpMuted = new GroupBox
+            // Quick Scope Policies (LAN / Internet In & Out)
+            var grpScopePolicies = new GroupBox
             {
-                Text = Utils.T("Session Muted Popup Alerts (Apps silenced during this session)", "Ứng dụng đang tắt nhắc Popup trong phiên làm việc"),
-                Location = new Point(12, 348),
+                Text = Utils.T("LAN / Internet Policies (Inbound Keep-RDP & Outbound Exception Scopes)", "Chính sách Chặn LAN / Internet (Giữ RDP Chiều Vào & Ngoại lệ theo Rule Chiều Ra)"),
+                Location = new Point(12, 346),
+                Size = new Size(836, 84),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+
+            chkBlockLanInRdp = new CheckBox
+            {
+                Text = Utils.T("⬇ Block LAN Inbound (Keep RDP 3389)", "⬇ Chặn LAN chiều Vào (giữ RDP)"),
+                Location = new Point(14, 22),
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            chkBlockLanInRdp.CheckedChanged += (_, _) =>
+            {
+                if (!suppressProfileChange)
+                    Controller.ApplyDirectionalScopePolicies(blockLanInKeepRdp: chkBlockLanInRdp.Checked);
+            };
+
+            chkBlockInetInRdp = new CheckBox
+            {
+                Text = Utils.T("⬇ Block Internet Inbound (Keep RDP 3389)", "⬇ Chặn Internet chiều Vào (giữ RDP)"),
+                Location = new Point(14, 48),
+                AutoSize = true,
+                UseVisualStyleBackColor = true
+            };
+            chkBlockInetInRdp.CheckedChanged += (_, _) =>
+            {
+                if (!suppressProfileChange)
+                    Controller.ApplyDirectionalScopePolicies(blockInetInKeepRdp: chkBlockInetInRdp.Checked);
+            };
+
+            var lblLanOutP = new Label
+            {
+                Text = Utils.T("⬆ LAN Outbound:", "⬆ Chặn LAN chiều Ra:"),
+                Location = new Point(360, 23),
+                AutoSize = true
+            };
+            cmbLanOutPolicy = new ComboBox
+            {
+                Location = new Point(518, 20),
+                Width = 304,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            cmbLanOutPolicy.Items.AddRange(new object[]
+            {
+                Utils.T("Off (Default rules)", "Tắt (Theo rule mặc định)"),
+                Utils.T("Block LAN Outbound (With Rule Exceptions)", "Chặn LAN chiều Ra có ngoại lệ (theo Rule)"),
+                Utils.T("Block LAN Outbound (Strict - Block All)", "Chặn LAN chiều Ra (Chặn hết)")
+            });
+            cmbLanOutPolicy.SelectedIndexChanged += (_, _) =>
+            {
+                if (!suppressProfileChange && (cmbLanOutPolicy.SelectedIndex >= 0))
+                    Controller.ApplyDirectionalScopePolicies(lanOut: (OutboundBlockScopePolicy)cmbLanOutPolicy.SelectedIndex);
+            };
+
+            var lblInetOutP = new Label
+            {
+                Text = Utils.T("⬆ Internet Outbound:", "⬆ Chặn Internet chiều Ra:"),
+                Location = new Point(360, 50),
+                AutoSize = true
+            };
+            cmbInetOutPolicy = new ComboBox
+            {
+                Location = new Point(518, 47),
+                Width = 304,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            cmbInetOutPolicy.Items.AddRange(new object[]
+            {
+                Utils.T("Off (Default rules)", "Tắt (Theo rule mặc định)"),
+                Utils.T("Block Internet Outbound (With Rule Exceptions)", "Chặn Internet chiều Ra có ngoại lệ (theo Rule)"),
+                Utils.T("Block Internet Outbound (Strict - Block All)", "Chặn Internet chiều Ra (Chặn hết)")
+            });
+            cmbInetOutPolicy.SelectedIndexChanged += (_, _) =>
+            {
+                if (!suppressProfileChange && (cmbInetOutPolicy.SelectedIndex >= 0))
+                    Controller.ApplyDirectionalScopePolicies(inetOut: (OutboundBlockScopePolicy)cmbInetOutPolicy.SelectedIndex);
+            };
+
+            grpScopePolicies.Controls.AddRange(new Control[]
+            {
+                chkBlockLanInRdp, chkBlockInetInRdp, lblLanOutP, cmbLanOutPolicy, lblInetOutP, cmbInetOutPolicy
+            });
+
+            // Bottom tabbed workspace: Recent Blocked Activity + Session Muted Popup Alerts
+            tabBottom = new TabControl
+            {
+                Location = new Point(12, 438),
                 Size = new Size(836, 162),
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
             };
 
+            tabRecentBlocked = new TabPage(Utils.T("✖ Recent Blocked (Last 5 mins)", "✖ Kết nối bị chặn gần đây (5 phút)"));
+            tabMutedApps = new TabPage(Utils.T("🔇 Muted Popup Apps (0)", "🔇 App tắt nhắc Popup (0)"));
+
+            listRecentBlocked = new ListView
+            {
+                Location = new Point(8, 8),
+                Size = new Size(666, 120),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                View = View.Details,
+                FullRowSelect = true,
+                GridLines = true,
+                HideSelection = false,
+                MultiSelect = false
+            };
+            listRecentBlocked.Columns.Add(Utils.T("Time", "Giờ"), 72);
+            listRecentBlocked.Columns.Add(Utils.T("Dir", "Chiều"), 74);
+            listRecentBlocked.Columns.Add(Utils.T("Application", "Ứng dụng"), 165);
+            listRecentBlocked.Columns.Add(Utils.T("Proto : Port", "Giao thức : Cổng"), 115);
+            listRecentBlocked.Columns.Add(Utils.T("Remote IP", "IP đối tác"), 145);
+            listRecentBlocked.Columns.Add(Utils.T("Hits", "Số lần"), 60);
+            Utils.SetDoubleBuffering(listRecentBlocked, true);
+
+            var btnRecentTest = new Button
+            {
+                Text = Utils.T("Test Selected...", "Thử quy tắc..."),
+                Location = new Point(682, 8),
+                Size = new Size(138, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Enabled = false,
+                UseVisualStyleBackColor = true
+            };
+            btnRecentTest.Click += (_, _) => OpenSelectedRecentInSimulator();
+
+            var btnRecentRules = new Button
+            {
+                Text = Utils.T("Open Rules...", "Mở Quy tắc..."),
+                Location = new Point(682, 42),
+                Size = new Size(138, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Enabled = false,
+                UseVisualStyleBackColor = true
+            };
+            btnRecentRules.Click += (_, _) => OpenSelectedRecentRulesManager();
+
+            var btnRecentCopy = new Button
+            {
+                Text = Utils.T("Copy App / IP", "Chép App / IP"),
+                Location = new Point(682, 76),
+                Size = new Size(138, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Enabled = false,
+                UseVisualStyleBackColor = true
+            };
+            btnRecentCopy.Click += (_, _) => CopySelectedRecentInfo();
+
+            listRecentBlocked.SelectedIndexChanged += (_, _) =>
+            {
+                bool hasSel = listRecentBlocked.SelectedItems.Count == 1;
+                btnRecentTest.Enabled = hasSel;
+                btnRecentRules.Enabled = hasSel;
+                btnRecentCopy.Enabled = hasSel;
+            };
+            listRecentBlocked.DoubleClick += (_, _) => OpenSelectedRecentInSimulator();
+
+            var ctxRecent = new ContextMenuStrip();
+            var mnuRecentTest = new ToolStripMenuItem(Utils.T("Test in Rule Simulator...", "Kiểm tra trong Thử quy tắc..."), Resources.Icons.info, (_, _) => OpenSelectedRecentInSimulator());
+            var mnuRecentRules = new ToolStripMenuItem(Utils.T("Open Matching Rules Tab...", "Mở tab quy tắc tương ứng..."), Resources.Icons.manage, (_, _) => OpenSelectedRecentRulesManager());
+            var mnuRecentCopy = new ToolStripMenuItem(Utils.T("Copy App && IP:Port", "Sao chép App && IP:Cổng"), null, (_, _) => CopySelectedRecentInfo());
+            ctxRecent.Items.AddRange(new ToolStripItem[] { mnuRecentTest, mnuRecentRules, new ToolStripSeparator(), mnuRecentCopy });
+            ctxRecent.Opening += (_, ce) =>
+            {
+                if (listRecentBlocked.SelectedItems.Count != 1)
+                    ce.Cancel = true;
+            };
+            listRecentBlocked.ContextMenuStrip = ctxRecent;
+
+            tabRecentBlocked.Controls.AddRange(new Control[]
+            {
+                listRecentBlocked, btnRecentTest, btnRecentRules, btnRecentCopy
+            });
+
             lblMutedHeader = new Label
             {
-                Location = new Point(12, 20),
-                Size = new Size(570, 20),
+                Location = new Point(8, 8),
+                Size = new Size(640, 18),
                 AutoEllipsis = true
             };
 
             listMuted = new ListView
             {
-                Location = new Point(12, 44),
-                Size = new Size(654, 106),
+                Location = new Point(8, 30),
+                Size = new Size(666, 98),
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                 View = View.Details,
                 FullRowSelect = true,
@@ -293,14 +472,14 @@ namespace pylorak.TinyWall
                 MultiSelect = true
             };
             listMuted.Columns.Add(Utils.T("Application", "Ứng dụng"), 180);
-            listMuted.Columns.Add(Utils.T("Executable Path", "Đường dẫn tệp"), 450);
+            listMuted.Columns.Add(Utils.T("Executable Path", "Đường dẫn tệp"), 460);
             Utils.SetDoubleBuffering(listMuted, true);
 
             btnUnmuteSelected = new Button
             {
-                Text = Utils.T("Unmute Selected", "Bật nhắc lại mục chọn"),
-                Location = new Point(676, 44),
-                Size = new Size(148, 30),
+                Text = Utils.T("Unmute Selected", "Bật nhắc lại chọn"),
+                Location = new Point(682, 30),
+                Size = new Size(138, 28),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Enabled = false,
                 UseVisualStyleBackColor = true
@@ -317,9 +496,9 @@ namespace pylorak.TinyWall
 
             btnUnmuteAll = new Button
             {
-                Text = Utils.T("Unmute All", "Bật nhắc lại tất cả"),
-                Location = new Point(676, 82),
-                Size = new Size(148, 30),
+                Text = Utils.T("Unmute All", "Bật nhắc tất cả"),
+                Location = new Point(682, 66),
+                Size = new Size(138, 28),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Enabled = false,
                 UseVisualStyleBackColor = true
@@ -331,12 +510,14 @@ namespace pylorak.TinyWall
             };
 
             listMuted.SelectedIndexChanged += (_, _) => btnUnmuteSelected.Enabled = listMuted.SelectedItems.Count > 0;
-            grpMuted.Controls.AddRange(new Control[] { lblMutedHeader, listMuted, btnUnmuteSelected, btnUnmuteAll });
+            tabMutedApps.Controls.AddRange(new Control[] { lblMutedHeader, listMuted, btnUnmuteSelected, btnUnmuteAll });
+
+            tabBottom.TabPages.AddRange(new TabPage[] { tabRecentBlocked, tabMutedApps });
 
             var btnRefresh = new Button
             {
                 Text = Utils.T("Refresh", "Làm mới"),
-                Location = new Point(656, 518),
+                Location = new Point(656, 608),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 UseVisualStyleBackColor = true
@@ -346,7 +527,7 @@ namespace pylorak.TinyWall
             var btnClose = new Button
             {
                 Text = Utils.T("Close", "Đóng"),
-                Location = new Point(756, 518),
+                Location = new Point(756, 608),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 DialogResult = DialogResult.Cancel,
@@ -357,13 +538,14 @@ namespace pylorak.TinyWall
             this.CancelButton = btnClose;
             this.Controls.AddRange(new Control[]
             {
-                pnlStatusHeader, grpModes, grpOverview, grpActions, grpMuted, btnRefresh, btnClose
+                pnlStatusHeader, grpModes, grpOverview, grpActions, grpScopePolicies, tabBottom, btnRefresh, btnClose
             });
 
             if (Utils.IsDarkModeActive(ActiveConfig.Controller))
             {
                 DarkMode = new DarkModeCS(this, false) { ColorMode = DarkModeCS.DisplayMode.DarkMode };
                 MutedPaintFilter = new WmPaintFilter(listMuted);
+                RecentPaintFilter = new WmPaintFilter(listRecentBlocked);
             }
 
             RefreshTimer = new System.Windows.Forms.Timer { Interval = 1500 };
@@ -416,10 +598,9 @@ namespace pylorak.TinyWall
 
             string popupIn = ActiveConfig.Controller.NotifyOnBlockedInbound ? Utils.T("ON", "BẬT") : Utils.T("OFF", "TẮT");
             string popupOut = ActiveConfig.Controller.NotifyOnBlockedApp ? Utils.T("ON", "BẬT") : Utils.T("OFF", "TẮT");
-            string lanText = ActiveConfig.Service.ActiveProfile.AllowLocalSubnet ? Utils.T("Allow LAN", "Mở LAN") : Utils.T("Strict LAN", "Siết LAN");
             lblModeSub.Text = Utils.T(
-                $"Profile: {ActiveConfig.Service.ActiveProfileName}  |  Popup ⬇In: {popupIn} / ⬆Out: {popupOut}  |  {lanText}",
-                $"Hồ sơ: {ActiveConfig.Service.ActiveProfileName}  |  Popup ⬇Vào: {popupIn} / ⬆Ra: {popupOut}  |  {lanText}");
+                $"Profile: {ActiveConfig.Service.ActiveProfileName}  |  Popup ⬇In: {popupIn} / ⬆Out: {popupOut}",
+                $"Hồ sơ: {ActiveConfig.Service.ActiveProfileName}  |  Popup ⬇Vào: {popupIn} / ⬆Ra: {popupOut}");
 
             for (int i = 0; i < modeValues.Length; ++i)
             {
@@ -427,6 +608,7 @@ namespace pylorak.TinyWall
                 modeButtons[i].Font = new Font(this.Font, active ? FontStyle.Bold : FontStyle.Regular);
             }
 
+            var prof = ActiveConfig.Service.ActiveProfile;
             suppressProfileChange = true;
             try
             {
@@ -436,13 +618,16 @@ namespace pylorak.TinyWall
                 int idx = cmbProfile.FindStringExact(ActiveConfig.Service.ActiveProfileName);
                 if (idx >= 0)
                     cmbProfile.SelectedIndex = idx;
+
+                chkBlockLanInRdp.Checked = prof.BlockLanInboundKeepRdp;
+                chkBlockInetInRdp.Checked = prof.BlockInternetInboundKeepRdp;
+                cmbLanOutPolicy.SelectedIndex = (int)prof.LanOutboundBlockPolicy;
+                cmbInetOutPolicy.SelectedIndex = (int)prof.InternetOutboundBlockPolicy;
             }
             finally
             {
                 suppressProfileChange = false;
             }
-
-            var prof = ActiveConfig.Service.ActiveProfile;
             int enabledScheds = prof.ScheduledRules.Count(s => s.Enabled);
             int enabledLan = prof.LanRules.Count(l => l.Enabled);
             string blState = ActiveConfig.Service.Blocklists.EnableBlocklists ? Utils.T("ON", "BẬT") : Utils.T("OFF", "TẮT");
@@ -466,8 +651,53 @@ namespace pylorak.TinyWall
                 : Utils.T($"{muted.Count} app(s) are currently muted from popup alerts in this session.", $"Đang tắt nhắc popup cho {muted.Count} ứng dụng trong phiên làm việc hiện tại.");
             btnUnmuteSelected.Enabled = false;
             btnUnmuteAll.Enabled = muted.Count > 0;
+            tabMutedApps.Text = Utils.T($"🔇 Muted Popup Apps ({muted.Count})", $"🔇 App tắt nhắc Popup ({muted.Count})");
 
             RefreshLiveMetricsOnly();
+        }
+
+        private sealed class RecentBlockedRowTag
+        {
+            public string AppPath { get; set; } = string.Empty;
+            public string RemoteIp { get; set; } = string.Empty;
+            public int Port { get; set; }
+            public bool IsInbound { get; set; }
+            public Protocol Protocol { get; set; } = Protocol.TCP;
+        }
+
+        private RecentBlockedRowTag? GetSelectedRecentTag() =>
+            (listRecentBlocked.SelectedItems.Count == 1) ? (listRecentBlocked.SelectedItems[0].Tag as RecentBlockedRowTag) : null;
+
+        private void OpenSelectedRecentInSimulator()
+        {
+            var tag = GetSelectedRecentTag();
+            if (tag == null)
+                return;
+            Controller.ShowRuleSimulator(tag.AppPath, tag.RemoteIp, tag.Port, tag.IsInbound, tag.Protocol, owner: this);
+        }
+
+        private void OpenSelectedRecentRulesManager()
+        {
+            var tag = GetSelectedRecentTag();
+            if (tag == null)
+                return;
+            Controller.ShowBlockedManager(tag.IsInbound ? BlockedManagerForm.NAV_INBOUND : BlockedManagerForm.NAV_OUTBOUND);
+            RefreshState();
+        }
+
+        private void CopySelectedRecentInfo()
+        {
+            var tag = GetSelectedRecentTag();
+            if (tag == null)
+                return;
+            try
+            {
+                string target = !string.IsNullOrEmpty(tag.RemoteIp)
+                    ? $"{tag.Protocol} {tag.RemoteIp}:{tag.Port}"
+                    : $"{tag.Protocol} :{tag.Port}";
+                Clipboard.SetText($"{tag.AppPath}\r\n{target}");
+            }
+            catch { }
         }
 
         private void RefreshLiveMetricsOnly()
@@ -483,6 +713,8 @@ namespace pylorak.TinyWall
             int recentDropsIn = 0;
             int recentDropsOut = 0;
             int recentAllows = 0;
+            var recentGroups = new Dictionary<string, (DateTime Latest, FirewallLogEntry Sample, string IpStr, int Port, int Hits)>(StringComparer.OrdinalIgnoreCase);
+
             try
             {
                 var logResp = GlobalInstances.Controller.BeginReadFwLog().Response;
@@ -496,6 +728,23 @@ namespace pylorak.TinyWall
                     {
                         if (e.Direction == RuleDirection.In) recentDropsIn++;
                         else if (e.Direction == RuleDirection.Out) recentDropsOut++;
+
+                        string ipText = string.Empty;
+                        if (e.RemoteIp != null)
+                        {
+                            var ipObj = new IPAddress(e.RemoteIp);
+                            if (ipObj.IsIPv4MappedToIPv6)
+                                ipObj = ipObj.MapToIPv4();
+                            ipText = ipObj.ToString();
+                        }
+                        bool isIn = (e.Direction == RuleDirection.In);
+                        int port = isIn ? (e.LocalPort > 0 ? e.LocalPort : e.RemotePort) : (e.RemotePort > 0 ? e.RemotePort : e.LocalPort);
+                        string app = e.AppPath ?? string.Empty;
+                        string key = $"{app}|{isIn}|{e.Protocol}|{ipText}|{port}";
+                        if (recentGroups.TryGetValue(key, out var g))
+                            recentGroups[key] = (e.Timestamp > g.Latest ? e.Timestamp : g.Latest, e.Timestamp >= g.Latest ? e : g.Sample, ipText, port, g.Hits + 1);
+                        else
+                            recentGroups[key] = (e.Timestamp, e, ipText, port, 1);
                     }
                     else if (e.Event == FirewallLogEvent.ClassifyAllow)
                     {
@@ -508,6 +757,46 @@ namespace pylorak.TinyWall
             lblBlockedSummary.Text = Utils.T(
                 $"Last 5 mins firewall buffer:  ✖ Blocked ⬇In: {recentDropsIn}  |  ✖ Blocked ⬆Out: {recentDropsOut}  |  ✔ Allowed: {recentAllows}",
                 $"Log tường lửa 5 phút gần nhất:  ✖ Chặn ⬇Vào: {recentDropsIn}  |  ✖ Chặn ⬆Ra: {recentDropsOut}  |  ✔ Cho phép: {recentAllows}");
+
+            var topRows = recentGroups.Values
+                .OrderByDescending(r => r.Latest)
+                .Take(25)
+                .ToList();
+            tabRecentBlocked.Text = Utils.T($"✖ Recent Blocked ({topRows.Count})", $"✖ Bị chặn gần đây ({topRows.Count})");
+            string sig = string.Join(";", topRows.Select(r => $"{r.Latest.Ticks}:{r.Hits}:{r.Sample.AppPath}:{r.IpStr}:{r.Port}"));
+            if (!string.Equals(sig, LastRecentSignature, StringComparison.Ordinal))
+            {
+                LastRecentSignature = sig;
+                listRecentBlocked.BeginUpdate();
+                listRecentBlocked.Items.Clear();
+                foreach (var r in topRows)
+                {
+                    bool isIn = (r.Sample.Direction == RuleDirection.In);
+                    string appName = string.IsNullOrEmpty(r.Sample.AppPath)
+                        ? Utils.T("System / Unknown", "Hệ thống / Không rõ")
+                        : Path.GetFileName(r.Sample.AppPath);
+                    string dirText = isIn ? Utils.T("⬇ Inbound", "⬇ Vào") : Utils.T("⬆ Outbound", "⬆ Ra");
+                    string protoPort = r.Port > 0 ? $"{r.Sample.Protocol} :{r.Port}" : r.Sample.Protocol.ToString();
+                    var li = new ListViewItem(r.Latest.ToString("HH:mm:ss", CultureInfo.CurrentCulture))
+                    {
+                        Tag = new RecentBlockedRowTag
+                        {
+                            AppPath = r.Sample.AppPath ?? string.Empty,
+                            RemoteIp = r.IpStr,
+                            Port = r.Port,
+                            IsInbound = isIn,
+                            Protocol = r.Sample.Protocol
+                        }
+                    };
+                    li.SubItems.Add(dirText);
+                    li.SubItems.Add(appName);
+                    li.SubItems.Add(protoPort);
+                    li.SubItems.Add(string.IsNullOrEmpty(r.IpStr) ? "*" : r.IpStr);
+                    li.SubItems.Add($"x{r.Hits}");
+                    listRecentBlocked.Items.Add(li);
+                }
+                listRecentBlocked.EndUpdate();
+            }
 
             int qCount = Controller.PendingBlockedQueueCount;
             btnOpenQueue.Text = Utils.T($"Review Pending Blocked Alerts ({qCount})", $"Xem hàng chờ Popup bị chặn ({qCount})");

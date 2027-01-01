@@ -160,7 +160,7 @@ namespace pylorak.TinyWall
             this.TopMost = !manualMode;
             this.ShowInTaskbar = false;
             this.KeyPreview = true;
-            this.ClientSize = new Size(560, 444 + yShift);
+            this.ClientSize = new Size(560, 410 + yShift);
             Utils.SetRightToLeft(this);
 
             if (!manualMode)
@@ -449,38 +449,11 @@ namespace pylorak.TinyWall
             tip.SetToolTip(btnBlockDir, Utils.T($"Block {AppDisplayName} ONLY for {curDirBadge}", $"Chỉ chặn {AppDisplayName} ở {curDirBadge}"));
             btnBlockDir.Click += (_, _) => Choose(BlockPromptDecision.BlockCurrentDirOnly);
 
-            // Row 2: Global both-directions buttons
-            var btnAllowAll = new Button
-            {
-                Text = Utils.T("Allow Both (In & Out)", "Allow Cả 2 chiều (Vào & Ra)"),
-                Location = new Point(12, 188 + yShift),
-                Size = new Size(264, 28),
-                Enabled = HasValidApp,
-                Image = GlobalInstances.ApplyBtnIcon,
-                TextImageRelation = TextImageRelation.ImageBeforeText,
-                UseVisualStyleBackColor = true
-            };
-            tip.SetToolTip(btnAllowAll, Utils.T($"Whitelist whole application {AppDisplayName} (both In & Out)", $"Mở khóa toàn bộ ứng dụng {AppDisplayName} (cả Chiều Vào & Chiều Ra)"));
-            btnAllowAll.Click += (_, _) => Choose(BlockPromptDecision.AllowAll);
-
-            var btnHardBlock = new Button
-            {
-                Text = Utils.T("Hard Block Both (In & Out)", "Chặn cứng Cả 2 chiều (Vào & Ra)"),
-                Location = new Point(284, 188 + yShift),
-                Size = new Size(264, 28),
-                Enabled = HasValidApp,
-                Image = GlobalInstances.RemoveBtnIcon,
-                TextImageRelation = TextImageRelation.ImageBeforeText,
-                UseVisualStyleBackColor = true
-            };
-            tip.SetToolTip(btnHardBlock, Utils.T($"Hard block {AppDisplayName} for all In & Out traffic", $"Chặn cứng hoàn toàn {AppDisplayName} (cả Chiều Vào & Chiều Ra)"));
-            btnHardBlock.Click += (_, _) => Choose(BlockPromptDecision.HardBlock);
-
             // ComboBox custom rule builder
             var grpRule = new GroupBox
             {
-                Text = Utils.T("Custom Rule Builder (1, 2 or 3 conditions)", "Tùy chọn quy tắc chi tiết (1, 2 hoặc 3 điều kiện)"),
-                Location = new Point(12, 224 + yShift),
+                Text = Utils.T("Custom Rule Builder (1, 2 or 3 conditions / Both directions)", "Tùy chọn quy tắc chi tiết (1, 2, 3 điều kiện hoặc Cả 2 chiều)"),
+                Location = new Point(12, 190 + yShift),
                 Size = new Size(536, 172)
             };
 
@@ -651,7 +624,7 @@ namespace pylorak.TinyWall
                 Text = manualMode
                     ? Utils.T("Rules & Block Manager...", "Quản lý Quy tắc & Chặn...")
                     : Utils.T("Mute alerts for this app", "Tắt nhắc app này"),
-                Location = new Point(12, 404 + yShift),
+                Location = new Point(12, 370 + yShift),
                 Size = new Size(manualMode ? 196 : 168, 28),
                 Enabled = manualMode || !string.IsNullOrEmpty(appPath),
                 UseVisualStyleBackColor = true
@@ -665,7 +638,7 @@ namespace pylorak.TinyWall
                 var btnSnooze2m = new Button
                 {
                     Text = Utils.T("Snooze 2m", "Hoãn nhắc 2p"),
-                    Location = new Point(186, 404 + yShift),
+                    Location = new Point(186, 370 + yShift),
                     Size = new Size(106, 28),
                     UseVisualStyleBackColor = true
                 };
@@ -677,7 +650,7 @@ namespace pylorak.TinyWall
             var btnCopyInfo = new Button
             {
                 Text = Utils.T("Copy IP/App", "Sao chép IP/App"),
-                Location = new Point(manualMode ? 214 : 298, 404 + yShift),
+                Location = new Point(manualMode ? 214 : 298, 370 + yShift),
                 Size = new Size(116, 28),
                 UseVisualStyleBackColor = true
             };
@@ -701,7 +674,7 @@ namespace pylorak.TinyWall
             btnDismiss = new Button
             {
                 Text = manualMode ? Utils.T("Close", "Đóng") : Utils.T($"Dismiss ({RemainingSeconds}s)", $"Đóng ({RemainingSeconds}s)"),
-                Location = new Point(420, 404 + yShift),
+                Location = new Point(420, 370 + yShift),
                 Size = new Size(128, 28),
                 UseVisualStyleBackColor = true
             };
@@ -712,6 +685,19 @@ namespace pylorak.TinyWall
             {
                 if (cmbScope.DroppedDown || cmbDirection.DroppedDown || cmbPort.DroppedDown)
                     return;
+
+                if ((e.Modifiers == Keys.None) && (e.KeyCode == Keys.A))
+                {
+                    ChooseCustomRule(true);
+                    e.Handled = true;
+                    return;
+                }
+                if ((e.Modifiers == Keys.None) && (e.KeyCode == Keys.B))
+                {
+                    ChooseCustomRule(false);
+                    e.Handled = true;
+                    return;
+                }
 
                 if (showQueue && (e.KeyCode == Keys.Left) && (queueIndex > 0))
                 {
@@ -728,7 +714,7 @@ namespace pylorak.TinyWall
             this.Controls.AddRange(new Control[]
             {
                 pnlBanner, lblHeader, lblPath, lblTarget, lblDomain, lblGeo, lblWhyBlocked,
-                btnAllowDir, btnAllowTemp, btnBlockDir, btnAllowAll, btnHardBlock,
+                btnAllowDir, btnAllowTemp, btnBlockDir,
                 grpRule,
                 btnBottomLeft, btnCopyInfo, btnDismiss
             });
@@ -741,8 +727,12 @@ namespace pylorak.TinyWall
             {
                 CloseTimer.Tick += (_, _) =>
                 {
-                    if (cmbScope.DroppedDown || cmbDirection.DroppedDown || cmbPort.DroppedDown || this.ClientRectangle.Contains(this.PointToClient(Cursor.Position)))
+                    bool paused = cmbScope.DroppedDown || cmbDirection.DroppedDown || cmbPort.DroppedDown || this.ClientRectangle.Contains(this.PointToClient(Cursor.Position));
+                    if (paused)
+                    {
+                        btnDismiss.Text = Utils.T($"⏸ ({RemainingSeconds}s)", $"⏸ ({RemainingSeconds}s)");
                         return;
+                    }
 
                     RemainingSeconds--;
                     if (RemainingSeconds <= 0)

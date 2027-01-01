@@ -29,8 +29,6 @@ namespace pylorak.TinyWall
         private static readonly FirewallMode[] ModeOptions =
         {
             FirewallMode.Normal,
-            FirewallMode.LanOnly,
-            FirewallMode.AllowOutgoing,
             FirewallMode.Learning,
             FirewallMode.BlockAll,
             FirewallMode.WindowsFirewall
@@ -160,7 +158,13 @@ namespace pylorak.TinyWall
                 Enabled = false,
                 UseVisualStyleBackColor = true
             };
-            btnOpenTab.Click += (_, _) => Controller.ShowBlockedManager(LastManagerTabIdx);
+            btnOpenTab.Click += (_, _) =>
+            {
+                int target = (LastManagerTabIdx >= 3 && LastManagerTabIdx <= 5)
+                    ? LastManagerTabIdx
+                    : (cmbDirection.SelectedIndex == 0 ? BlockedManagerForm.NAV_INBOUND : BlockedManagerForm.NAV_OUTBOUND);
+                Controller.ShowBlockedManager(target);
+            };
 
             y += 40;
             pnlVerdict = new Panel

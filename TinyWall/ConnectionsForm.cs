@@ -32,8 +32,12 @@ namespace pylorak.TinyWall
         private readonly NumericUpDown numRefreshSec;
         private readonly TextBox txtFilter;
         private readonly ComboBox cmbDirectionFilter;
+        private readonly ComboBox cmbViewPreset;
         private readonly Label lblFilterCount;
+        private readonly Button btnPause;
         private readonly System.Windows.Forms.Timer autoRefreshTimer;
+        private readonly Dictionary<int, int> SavedAllColumnWidths = new();
+        private bool UpdatesPaused = false;
         private System.Collections.IComparer? SavedListSorter;
         private bool EnableListUpdate = false;
         private bool contextMenuOpen = false;
@@ -60,7 +64,12 @@ namespace pylorak.TinyWall
         private const int COL_TX_RATE = 16;
         private const int COL_RX_RATE = 17;
         private const int COL_TOTAL_TRAFFIC = 18;
+        private const int COL_CPU = 19;
+        private const int COL_RAM = 20;
+        private const int COL_DISK_IO = 21;
         private Dictionary<uint, ProcessTrafficStat>? LatestTrafficByPid;
+        private readonly ProcessResourceSampler ResourceSampler = new();
+        private Dictionary<uint, ProcessResourceStat>? LatestResourcesByPid;
 
         internal ConnectionsForm(TinyWallController ctrl)
         {
@@ -94,6 +103,7 @@ namespace pylorak.TinyWall
             );
 
             this.MinimumSize = new Size(1100, 380);
+            this.KeyPreview = true;
 
             // Top live filter bar above ListView
             this.list.Location = new Point(this.list.Left, this.list.Top + 30);
@@ -107,8 +117,8 @@ namespace pylorak.TinyWall
             };
             txtFilter = new TextBox
             {
-                Location = new Point(54, 10),
-                Size = new Size(220, 23)
+                Location = new Point(52, 10),
+                Size = new Size(175, 23)
             };
             txtFilter.TextChanged += (_, _) =>
             {
@@ -119,13 +129,13 @@ namespace pylorak.TinyWall
             var lblDirFilter = new Label
             {
                 Text = Utils.T("Dir:", "Chiều:"),
-                Location = new Point(282, 13),
+                Location = new Point(233, 13),
                 AutoSize = true
             };
             cmbDirectionFilter = new ComboBox
             {
-                Location = new Point(326, 10),
-                Width = 178,
+                Location = new Point(276, 10),
+                Width = 156,
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
             cmbDirectionFilter.Items.AddRange(new object[]
@@ -144,8 +154,8 @@ namespace pylorak.TinyWall
             var btnClearFilter = new Button
             {
                 Text = Utils.T("Clear", "Xóa lọc"),
-                Location = new Point(510, 9),
-                Size = new Size(64, 24),
+                Location = new Point(438, 9),
+                Size = new Size(62, 24),
                 UseVisualStyleBackColor = true
             };
             btnClearFilter.Click += (_, _) =>
@@ -156,19 +166,48 @@ namespace pylorak.TinyWall
                 if (changed && EnableListUpdate)
                     UpdateList();
             };
+
+            cmbViewPreset = new ComboBox
+            {
+                Location = new Point(506, 10),
+                Width = 172,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cmbViewPreset.Items.AddRange(new object[]
+            {
+                Utils.T("View: All Columns (22)", "Hiển thị: Đầy đủ (22 cột)"),
+                Utils.T("View: Net + CPU/RAM/Disk", "Hiển thị: Mạng + CPU/RAM/Disk"),
+                Utils.T("View: Resource Focus", "Hiển thị: Tập trung Tài nguyên")
+            });
+            cmbViewPreset.SelectedIndex = 0;
+            cmbViewPreset.SelectedIndexChanged += (_, _) => ApplyColumnPreset(cmbViewPreset.SelectedIndex);
+
             lblFilterCount = new Label
             {
-                Location = new Point(582, 13),
-                Size = new Size(340, 18),
+                Location = new Point(684, 13),
+                Size = new Size(Math.Max(120, this.ClientSize.Width - 941), 18),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 AutoEllipsis = true
             };
+
+            btnPause = new Button
+            {
+                Text = Utils.T("⏸ Pause", "⏸ Tạm dừng"),
+                Location = new Point(this.ClientSize.Width - 251, 9),
+                Size = new Size(88, 24),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                UseVisualStyleBackColor = true
+            };
+            btnPause.Click += (_, _) => ToggleUpdatesPaused();
+
             this.Controls.Add(lblFilter);
             this.Controls.Add(txtFilter);
             this.Controls.Add(lblDirFilter);
             this.Controls.Add(cmbDirectionFilter);
             this.Controls.Add(btnClearFilter);
+            this.Controls.Add(cmbViewPreset);
             this.Controls.Add(lblFilterCount);
+            this.Controls.Add(btnPause);
 
             var btnBlockedManager = new Button
             {
@@ -217,12 +256,35 @@ namespace pylorak.TinyWall
                 Width = 145,
                 Tag = "colTotalTraffic"
             };
+            var colCpu = new ColumnHeader
+            {
+                Text = Utils.T("CPU %", "CPU %"),
+                Width = 72,
+                Tag = "colCpu"
+            };
+            var colRam = new ColumnHeader
+            {
+                Text = Utils.T("RAM", "RAM"),
+                Width = 88,
+                Tag = "colRam"
+            };
+            var colDiskIo = new ColumnHeader
+            {
+                Text = Utils.T("Disk I/O (R / W)", "Disk I/O (Đọc / Ghi)"),
+                Width = 145,
+                Tag = "colDiskIo"
+            };
             this.list.Columns.Add(colNote);
             this.list.Columns.Add(colRemoteHost);
             this.list.Columns.Add(colSigner);
             this.list.Columns.Add(colUploadRate);
             this.list.Columns.Add(colDownloadRate);
             this.list.Columns.Add(colTotalTraffic);
+            this.list.Columns.Add(colCpu);
+            this.list.Columns.Add(colRam);
+            this.list.Columns.Add(colDiskIo);
+
+            ResourceSampler.SampleAllActiveProcesses();
             this.list.DoubleClick += (_, _) =>
             {
                 if (list.SelectedItems.Count == 1)
@@ -437,7 +499,7 @@ namespace pylorak.TinyWall
             numRefreshSec.ValueChanged += (_, _) => UpdateAutoRefreshTimer();
             autoRefreshTimer.Tick += (_, _) =>
             {
-                if (!contextMenuOpen && EnableListUpdate)
+                if (!UpdatesPaused && !contextMenuOpen && EnableListUpdate)
                     UpdateList();
             };
 
@@ -520,6 +582,7 @@ namespace pylorak.TinyWall
                     trafficMap[st.ProcessId] = st;
             }
             LatestTrafficByPid = trafficMap;
+            LatestResourcesByPid = ResourceSampler.SampleAllActiveProcesses();
 
             var packageList = new UwpPackageList();
             var itemColl = new List<ListViewItem>();
@@ -1226,6 +1289,19 @@ namespace pylorak.TinyWall
                 li.SubItems.Add("-");
                 li.SubItems.Add("0 B / 0 B");
             }
+
+            if (LatestResourcesByPid != null && LatestResourcesByPid.TryGetValue(pid, out var res))
+            {
+                li.SubItems.Add(ProcessResourceSampler.FormatCpuPercent(res.CpuPercent));
+                li.SubItems.Add(ProcessResourceSampler.FormatRam(res.WorkingSetBytes));
+                li.SubItems.Add(ProcessResourceSampler.FormatDiskIo(res.DiskReadBytesPerSec, res.DiskWriteBytesPerSec));
+            }
+            else
+            {
+                li.SubItems.Add("-");
+                li.SubItems.Add("-");
+                li.SubItems.Add("-");
+            }
         }
 
         private void ApplyVisualRowStyle(ListViewItem li, bool isBlocked, bool isListen, bool isParentPlaceholder, bool isSuspiciousUnsigned = false)
@@ -1325,10 +1401,10 @@ namespace pylorak.TinyWall
         {
             return column switch
             {
-                COL_LPORT or COL_RPORT => SortColumnKind.Numeric,
+                COL_LPORT or COL_RPORT or COL_CPU => SortColumnKind.Numeric,
                 COL_LADDR or COL_RADDR => SortColumnKind.IpAddress,
                 COL_TIMESTAMP => SortColumnKind.DateTime,
-                COL_TX_RATE or COL_RX_RATE or COL_TOTAL_TRAFFIC => SortColumnKind.ByteSize,
+                COL_TX_RATE or COL_RX_RATE or COL_TOTAL_TRAFFIC or COL_RAM or COL_DISK_IO => SortColumnKind.ByteSize,
                 _ => SortColumnKind.Text
             };
         }
@@ -1423,6 +1499,9 @@ namespace pylorak.TinyWall
             ActiveConfig.Controller.ConnFormRefreshSeconds = (int)this.numRefreshSec.Value;
             ActiveConfig.Controller.ConnFormResolveHostnames = this.chkResolveHosts.Checked;
 
+            if (cmbViewPreset.SelectedIndex != 0)
+                ApplyColumnPreset(0);
+
             ActiveConfig.Controller.ConnFormColumnWidths.Clear();
             foreach (ColumnHeader col in list.Columns)
                 ActiveConfig.Controller.ConnFormColumnWidths.Add((string)col.Tag, col.Width);
@@ -1467,6 +1546,13 @@ namespace pylorak.TinyWall
                 if (ActiveConfig.Controller.ConnFormColumnWidths.TryGetValue((string)col.Tag, out int width))
                     col.Width = width;
             }
+            CaptureFullColumnWidths();
+
+            try
+            {
+                DarkModeCS.SendMessage(txtFilter.Handle, DarkModeCS.EM_SETCUEBANNER, IntPtr.Zero, Utils.T("Filter app, IP, port, PID...", "Lọc app, IP, cổng, PID..."));
+            }
+            catch { }
 
             EnableListUpdate = true;
             UpdateAutoRefreshTimer();
@@ -2018,7 +2104,10 @@ namespace pylorak.TinyWall
                 }
                 else
                 {
-                    Controller.ShowBlockedManager(res.ManagerTabIndex);
+                    int navTarget = (res.ManagerTabIndex >= 3 && res.ManagerTabIndex <= 5)
+                        ? res.ManagerTabIndex
+                        : (query.IsInbound ? BlockedManagerForm.NAV_INBOUND : BlockedManagerForm.NAV_OUTBOUND);
+                    Controller.ShowBlockedManager(navTarget);
                 }
                 UpdateList();
             }
@@ -2343,12 +2432,92 @@ namespace pylorak.TinyWall
             }
         }
 
+        private void CaptureFullColumnWidths()
+        {
+            for (int i = 0; i < list.Columns.Count; ++i)
+            {
+                int w = list.Columns[i].Width;
+                if (w > 0 || !SavedAllColumnWidths.ContainsKey(i))
+                    SavedAllColumnWidths[i] = w > 0 ? w : 95;
+            }
+        }
+
+        private void ApplyColumnPreset(int presetIdx)
+        {
+            if (list.Columns.Count <= COL_DISK_IO)
+                return;
+
+            // Save user's non-zero full widths whenever leaving All Columns mode
+            if (SavedAllColumnWidths.Count == 0)
+                CaptureFullColumnWidths();
+
+            HashSet<int>? visibleCols = presetIdx switch
+            {
+                1 => new HashSet<int>
+                {
+                    COL_PROCESS, COL_SERVICE, COL_PROTOCOL, COL_LPORT, COL_RPORT, COL_RADDR,
+                    COL_DIRECTION, COL_STATE, COL_RHOST, COL_TX_RATE, COL_RX_RATE,
+                    COL_TOTAL_TRAFFIC, COL_CPU, COL_RAM, COL_DISK_IO
+                },
+                2 => new HashSet<int>
+                {
+                    COL_PROCESS, COL_SERVICE, COL_PROTOCOL, COL_RPORT, COL_RADDR, COL_DIRECTION,
+                    COL_TX_RATE, COL_RX_RATE, COL_CPU, COL_RAM, COL_DISK_IO
+                },
+                _ => null
+            };
+
+            list.BeginUpdate();
+            try
+            {
+                if (visibleCols == null)
+                {
+                    for (int i = 0; i < list.Columns.Count; ++i)
+                    {
+                        if (SavedAllColumnWidths.TryGetValue(i, out int w) && w > 0)
+                            list.Columns[i].Width = w;
+                        else if (list.Columns[i].Width <= 0)
+                            list.Columns[i].Width = 95;
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < list.Columns.Count; ++i)
+                    {
+                        if (list.Columns[i].Width > 0)
+                            SavedAllColumnWidths[i] = list.Columns[i].Width;
+
+                        if (visibleCols.Contains(i))
+                            list.Columns[i].Width = SavedAllColumnWidths.TryGetValue(i, out int w) && w > 0 ? w : 95;
+                        else
+                            list.Columns[i].Width = 0;
+                    }
+                }
+            }
+            finally
+            {
+                list.EndUpdate();
+            }
+        }
+
+        private void ToggleUpdatesPaused()
+        {
+            UpdatesPaused = !UpdatesPaused;
+            btnPause.Text = UpdatesPaused ? Utils.T("▶ Resume", "▶ Tiếp tục") : Utils.T("⏸ Pause", "⏸ Tạm dừng");
+        }
+
         private void ConnectionsForm_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.KeyData == Keys.F5)
             {
                 btnRefresh_Click(btnRefresh, EventArgs.Empty);
                 e.Handled = true;
+            }
+            else if ((e.KeyData == Keys.Space) && !txtFilter.Focused && !numRefreshSec.Focused && !cmbDirectionFilter.Focused && !cmbViewPreset.Focused)
+            {
+                ToggleUpdatesPaused();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
             }
         }
 

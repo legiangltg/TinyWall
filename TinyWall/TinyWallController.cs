@@ -42,13 +42,13 @@ namespace pylorak.TinyWall
         private readonly CmdLineArgs StartupOpts;
         private readonly ToolStripMenuItem mnuDashboard;
         private readonly ToolStripMenuItem mnuModeWindowsFirewall;
-        private readonly ToolStripMenuItem mnuModeLanOnly;
-        private readonly ToolStripMenuItem mnuLanManager;
-        private readonly ToolStripMenuItem mnuBlockedManager;
-        private readonly ToolStripMenuItem mnuSchedules;
+        private readonly ToolStripMenuItem mnuScopePolicies;
+        private readonly ToolStripMenuItem mnuInboundRules;
+        private readonly ToolStripMenuItem mnuOutboundRules;
+        private readonly ToolStripMenuItem mnuMoreTools;
         private readonly ToolStripMenuItem mnuProfiles;
-        private readonly ToolStripMenuItem mnuStatistics;
-        private readonly ToolStripMenuItem mnuEditBlocklists;
+        private readonly ToolStripMenuItem mnuPopups;
+        private readonly ToolStripMenuItem mnuQuickAllow;
         private readonly ToolStripMenuItem mnuNotifyBlocked;
         private readonly ToolStripMenuItem mnuNotifyBlockedInbound;
         private readonly ToolStripMenuItem mnuMutedApps;
@@ -116,19 +116,7 @@ namespace pylorak.TinyWall
             int dashIdx = TrayMenu.Items.IndexOf(mnuMode);
             TrayMenu.Items.Insert((dashIdx >= 0) ? dashIdx : 2, mnuDashboard);
 
-            var mnuHistory = new ToolStripMenuItem(Utils.T("Connection History...", "Lịch sử kết nối..."), Resources.Icons.connections);
-            mnuHistory.Click += mnuHistory_Click;
-            int connIdx = TrayMenu.Items.IndexOf(mnuConnections);
-            TrayMenu.Items.Insert((connIdx >= 0) ? (connIdx + 1) : 5, mnuHistory);
-
-            mnuStatistics = new ToolStripMenuItem(Utils.T("Traffic && Block Statistics...", "Thống kê lưu lượng && chặn..."), Resources.Icons.info);
-            mnuStatistics.Click += (_, _) => ShowStatistics();
-            TrayMenu.Items.Insert((connIdx >= 0) ? (connIdx + 2) : 6, mnuStatistics);
-
-            mnuModeLanOnly = new ToolStripMenuItem(Utils.T("LAN Only (Block Internet In & Out)", "Chỉ mạng LAN (Chặn Internet Vào & Ra)"), Resources.Icons.network_drive_small);
-            mnuModeLanOnly.Click += mnuModeLanOnly_Click;
-            int blockAllModeIdx = mnuMode.DropDownItems.IndexOf(mnuModeBlockAll);
-            mnuMode.DropDownItems.Insert((blockAllModeIdx >= 0) ? (blockAllModeIdx + 1) : 2, mnuModeLanOnly);
+            mnuMode.DropDownItems.Remove(mnuModeAllowOutgoing);
 
             mnuModeWindowsFirewall = new ToolStripMenuItem(Utils.T("Disable Tinywall (Restore Default Firewall)", "Tắt TinyWall (Khôi phục tường lửa mặc định)"), Resources.Icons.shield_grey_small.ToBitmap());
             mnuModeWindowsFirewall.Click += mnuModeWindowsFirewall_Click;
@@ -150,37 +138,74 @@ namespace pylorak.TinyWall
             int modeIdx = TrayMenu.Items.IndexOf(mnuMode);
             TrayMenu.Items.Insert((modeIdx >= 0) ? (modeIdx + 1) : 2, mnuSnooze);
 
-            mnuLanManager = new ToolStripMenuItem(Utils.T("LAN Manager...", "Quản lý mạng LAN..."), Resources.Icons.network_drive_small);
-            mnuLanManager.Click += mnuLanManager_Click;
-            int lanIdx = TrayMenu.Items.IndexOf(mnuAllowLocalSubnet);
-            TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 1) : 8, mnuLanManager);
-
-            mnuBlockedManager = new ToolStripMenuItem(Utils.T("Rules && Block Manager...", "Quản lý Quy tắc && Chặn..."), Resources.Icons.shield_red_small.ToBitmap());
-            mnuBlockedManager.Click += (_, _) => ShowBlockedManager();
-            TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 2) : 9, mnuBlockedManager);
-
-            mnuSchedules = new ToolStripMenuItem(Utils.T("Schedules (In/Out)...", "Lịch trình (Vào/Ra)..."), Resources.Icons.manage);
-            mnuSchedules.Click += (_, _) => ShowSchedules();
-            TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 3) : 10, mnuSchedules);
+            mnuManage.Text = Utils.T("Settings...", "Cài đặt hệ thống...");
 
             mnuProfiles = new ToolStripMenuItem(Utils.T("Network Profiles", "Hồ sơ mạng"), Resources.Icons.connections);
-            TrayMenu.Items.Insert((lanIdx >= 0) ? (lanIdx + 4) : 11, mnuProfiles);
+            TrayMenu.Items.Insert((modeIdx >= 0) ? (modeIdx + 2) : 3, mnuProfiles);
 
-            mnuEditBlocklists = new ToolStripMenuItem(Utils.T("Edit Blocklists...", "Soạn thảo Blocklists..."), Resources.Icons.manage);
-            mnuEditBlocklists.Click += mnuEditBlocklists_Click;
-            int blIdx = TrayMenu.Items.IndexOf(mnuEnableHostsBlocklist);
-            TrayMenu.Items.Insert((blIdx >= 0) ? (blIdx + 1) : 12, mnuEditBlocklists);
+            mnuScopePolicies = new ToolStripMenuItem(Utils.T("LAN / Internet Policies (In / Out)", "Chính sách LAN / Internet (Vào / Ra)"), Resources.Icons.network_drive_small);
+            TrayMenu.Items.Insert((modeIdx >= 0) ? (modeIdx + 3) : 4, mnuScopePolicies);
 
+            mnuInboundRules = new ToolStripMenuItem(Utils.T("⬇ Inbound Rules...", "⬇ Inbound Rules (Chiều Vào)..."), Resources.Icons.shield_blue_small.ToBitmap());
+            mnuInboundRules.Click += (_, _) => ShowBlockedManager(BlockedManagerForm.NAV_INBOUND);
+
+            mnuOutboundRules = new ToolStripMenuItem(Utils.T("⬆ Outbound Rules...", "⬆ Outbound Rules (Chiều Ra)..."), Resources.Icons.shield_green_small.ToBitmap());
+            mnuOutboundRules.Click += (_, _) => ShowBlockedManager(BlockedManagerForm.NAV_OUTBOUND);
+
+            int connIdx = TrayMenu.Items.IndexOf(mnuConnections);
+            TrayMenu.Items.Insert((connIdx >= 0) ? connIdx : 5, mnuInboundRules);
+            TrayMenu.Items.Insert((connIdx >= 0) ? (connIdx + 1) : 6, mnuOutboundRules);
+
+            // Consolidated "Popup Notifications (In/Out)" submenu
             mnuNotifyBlocked = new ToolStripMenuItem(Utils.T("⬆ Notify on Blocked Outbound (Out)", "⬆ Thông báo khi bị chặn Chiều Ra (Outbound)"));
             mnuNotifyBlocked.Click += mnuNotifyBlocked_Click;
-            TrayMenu.Items.Insert((blIdx >= 0) ? (blIdx + 2) : 13, mnuNotifyBlocked);
-
             mnuNotifyBlockedInbound = new ToolStripMenuItem(Utils.T("⬇ Notify on Blocked Inbound (In)", "⬇ Thông báo khi bị chặn Chiều Vào (Inbound)"));
             mnuNotifyBlockedInbound.Click += mnuNotifyBlockedInbound_Click;
-            TrayMenu.Items.Insert((blIdx >= 0) ? (blIdx + 3) : 14, mnuNotifyBlockedInbound);
-
             mnuMutedApps = new ToolStripMenuItem(Utils.T("Muted Popup Apps (0)", "App đang tắt nhắc Popup (0)"));
-            TrayMenu.Items.Insert((blIdx >= 0) ? (blIdx + 4) : 15, mnuMutedApps);
+            mnuPopups = new ToolStripMenuItem(Utils.T("Popup Alerts (In / Out)", "Thông báo Popup (Vào / Ra)"), Resources.Icons.info);
+            mnuPopups.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                mnuNotifyBlocked,
+                mnuNotifyBlockedInbound,
+                new ToolStripSeparator(),
+                mnuMutedApps
+            });
+
+            // Consolidated "More Managers & Tools" submenu
+            mnuMoreTools = new ToolStripMenuItem(Utils.T("More Managers && Tools", "Công cụ && Quản lý khác"), Resources.Icons.manage);
+            var mnuHistory = new ToolStripMenuItem(Utils.T("Connection History...", "Lịch sử kết nối..."), Resources.Icons.connections, mnuHistory_Click);
+            var mnuStats = new ToolStripMenuItem(Utils.T("Traffic && Block Statistics...", "Thống kê lưu lượng && chặn..."), Resources.Icons.info, (_, _) => ShowStatistics());
+            var mnuLanMgr = new ToolStripMenuItem(Utils.T("LAN Manager && Remote Ports...", "Quản lý LAN && Cổng Remote..."), Resources.Icons.network_drive_small, mnuLanManager_Click);
+            var mnuSched = new ToolStripMenuItem(Utils.T("Schedules (In/Out)...", "Lịch trình (Vào/Ra)..."), Resources.Icons.manage, (_, _) => ShowSchedules());
+            var mnuBlkEdit = new ToolStripMenuItem(Utils.T("Edit Blocklists...", "Soạn thảo Blocklists..."), Resources.Icons.manage, mnuEditBlocklists_Click);
+            var mnuIfKernel = new ToolStripMenuItem(Utils.T("Network Interfaces && Kernel Flags...", "Card mạng && Cờ Kernel..."), Resources.Icons.shield_red_small.ToBitmap(), (_, _) => ShowBlockedManager(BlockedManagerForm.NAV_KERNEL));
+            var mnuTestSim = new ToolStripMenuItem(Utils.T("Test Rule Simulator...", "Kiểm tra kết nối (Test Rule)..."), Resources.Icons.info, (_, _) => ShowRuleSimulator());
+            mnuMoreTools.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                mnuHistory, mnuStats, new ToolStripSeparator(),
+                mnuLanMgr, mnuSched, mnuBlkEdit, mnuIfKernel, new ToolStripSeparator(), mnuTestSim
+            });
+
+            // Move the 3 legacy Whitelist items into a clean single submenu without breaking Designer hotkeys,
+            // and hide legacy Unblock LAN Traffic item from the tray menu
+            TrayMenu.Items.Remove(mnuAllowLocalSubnet);
+            TrayMenu.Items.Remove(toolStripMenuItem3);
+            TrayMenu.Items.Remove(mnuEnableHostsBlocklist);
+            TrayMenu.Items.Remove(mnuWhitelistByExecutable);
+            TrayMenu.Items.Remove(mnuWhitelistByProcess);
+            TrayMenu.Items.Remove(mnuWhitelistByWindow);
+
+            mnuQuickAllow = new ToolStripMenuItem(Utils.T("Quick Whitelist (Hotkeys)", "Mở chặn nhanh (Whitelist)"), Resources.Icons.executable);
+            mnuQuickAllow.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                mnuWhitelistByExecutable, mnuWhitelistByProcess, mnuWhitelistByWindow
+            });
+
+            int sepBeforeQuitIdx = TrayMenu.Items.IndexOf(toolStripMenuItem5);
+            int insertToolsAt = (sepBeforeQuitIdx >= 0) ? sepBeforeQuitIdx : TrayMenu.Items.Count;
+            TrayMenu.Items.Insert(insertToolsAt, mnuPopups);
+            TrayMenu.Items.Insert(insertToolsAt + 1, mnuQuickAllow);
+            TrayMenu.Items.Insert(insertToolsAt + 2, mnuMoreTools);
 
             Utils.SetRightToLeft(TrayMenu);
             MouseInterceptor.MouseLButtonDown += new MouseInterceptor.MouseHookLButtonDown(MouseInterceptor_MouseLButtonDown);
@@ -395,7 +420,7 @@ namespace pylorak.TinyWall
 
                 case FirewallMode.AllowOutgoing:
                     Tray.Icon = Resources.Icons.shield_red_small;
-                    mnuMode.Image = mnuModeAllowOutgoing.Image;
+                    mnuMode.Image = Resources.Icons.shield_red_small.ToBitmap();
                     FirewallModeName = Resources.Messages.FirewallModeAllowOut;
                     break;
 
@@ -407,7 +432,7 @@ namespace pylorak.TinyWall
 
                 case FirewallMode.LanOnly:
                     Tray.Icon = Resources.Icons.shield_yellow_small;
-                    mnuMode.Image = mnuModeLanOnly.Image;
+                    mnuMode.Image = Resources.Icons.network_drive_small;
                     FirewallModeName = Utils.T("LAN Only (Internet In & Out Blocked)", "Chỉ mạng LAN (Chặn Internet Vào & Ra)");
                     break;
 
@@ -452,14 +477,98 @@ namespace pylorak.TinyWall
             // Find out if we are locked and if we have a password
             this.Locked = FirewallState.Locked;
 
-            mnuAllowLocalSubnet.Checked = ActiveConfig.Service.ActiveProfile.AllowLocalSubnet;
             mnuEnableHostsBlocklist.Checked = ActiveConfig.Service.Blocklists.EnableBlocklists;
             mnuNotifyBlocked.Checked = ActiveConfig.Controller.NotifyOnBlockedApp;
             mnuNotifyBlockedInbound.Checked = ActiveConfig.Controller.NotifyOnBlockedInbound;
             UpdateProfilesTrayMenu();
+            UpdateScopePoliciesTrayMenu();
             UpdateMutedAppsTrayMenu();
             UpdateBlockMonitorTimer();
             RefreshDashboardIfOpen();
+        }
+
+        private void UpdateScopePoliciesTrayMenu()
+        {
+            mnuScopePolicies.DropDownItems.Clear();
+            var prof = ActiveConfig.Service.ActiveProfile;
+
+            var itLanIn = new ToolStripMenuItem(Utils.T("⬇ Block LAN Inbound (Keep RDP 3389)", "⬇ Chặn LAN chiều Vào (giữ RDP 3389)"))
+            {
+                Checked = prof.BlockLanInboundKeepRdp
+            };
+            itLanIn.Click += (_, _) => ApplyDirectionalScopePolicies(blockLanInKeepRdp: !prof.BlockLanInboundKeepRdp);
+
+            var itInetIn = new ToolStripMenuItem(Utils.T("⬇ Block Internet Inbound (Keep RDP 3389)", "⬇ Chặn Internet chiều Vào (giữ RDP 3389)"))
+            {
+                Checked = prof.BlockInternetInboundKeepRdp
+            };
+            itInetIn.Click += (_, _) => ApplyDirectionalScopePolicies(blockInetInKeepRdp: !prof.BlockInternetInboundKeepRdp);
+
+            var itLanOutEx = new ToolStripMenuItem(Utils.T("⬆ Block LAN Outbound (Keep Rule Exceptions)", "⬆ Chặn LAN chiều Ra (có ngoại lệ theo Rule)"))
+            {
+                Checked = prof.LanOutboundBlockPolicy == OutboundBlockScopePolicy.BlockWithExceptions
+            };
+            itLanOutEx.Click += (_, _) => ApplyDirectionalScopePolicies(
+                lanOut: prof.LanOutboundBlockPolicy == OutboundBlockScopePolicy.BlockWithExceptions
+                    ? OutboundBlockScopePolicy.Default
+                    : OutboundBlockScopePolicy.BlockWithExceptions);
+
+            var itLanOutStrict = new ToolStripMenuItem(Utils.T("⬆ Block LAN Outbound (Strict Block All)", "⬆ Chặn LAN chiều Ra (Chặn hết)"))
+            {
+                Checked = prof.LanOutboundBlockPolicy == OutboundBlockScopePolicy.BlockStrict
+            };
+            itLanOutStrict.Click += (_, _) => ApplyDirectionalScopePolicies(
+                lanOut: prof.LanOutboundBlockPolicy == OutboundBlockScopePolicy.BlockStrict
+                    ? OutboundBlockScopePolicy.Default
+                    : OutboundBlockScopePolicy.BlockStrict);
+
+            var itInetOutEx = new ToolStripMenuItem(Utils.T("⬆ Block Internet Outbound (Keep Rule Exceptions)", "⬆ Chặn Internet chiều Ra (có ngoại lệ theo Rule)"))
+            {
+                Checked = prof.InternetOutboundBlockPolicy == OutboundBlockScopePolicy.BlockWithExceptions
+            };
+            itInetOutEx.Click += (_, _) => ApplyDirectionalScopePolicies(
+                inetOut: prof.InternetOutboundBlockPolicy == OutboundBlockScopePolicy.BlockWithExceptions
+                    ? OutboundBlockScopePolicy.Default
+                    : OutboundBlockScopePolicy.BlockWithExceptions);
+
+            var itInetOutStrict = new ToolStripMenuItem(Utils.T("⬆ Block Internet Outbound (Strict Block All)", "⬆ Chặn Internet chiều Ra (Chặn hết)"))
+            {
+                Checked = prof.InternetOutboundBlockPolicy == OutboundBlockScopePolicy.BlockStrict
+            };
+            itInetOutStrict.Click += (_, _) => ApplyDirectionalScopePolicies(
+                inetOut: prof.InternetOutboundBlockPolicy == OutboundBlockScopePolicy.BlockStrict
+                    ? OutboundBlockScopePolicy.Default
+                    : OutboundBlockScopePolicy.BlockStrict);
+
+            mnuScopePolicies.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                itLanIn, itInetIn,
+                new ToolStripSeparator(),
+                itLanOutEx, itLanOutStrict,
+                new ToolStripSeparator(),
+                itInetOutEx, itInetOutStrict
+            });
+        }
+
+        internal void ApplyDirectionalScopePolicies(
+            bool? blockLanInKeepRdp = null,
+            bool? blockInetInKeepRdp = null,
+            OutboundBlockScopePolicy? lanOut = null,
+            OutboundBlockScopePolicy? inetOut = null)
+        {
+            if (!EnsureUnlockedServer())
+                return;
+
+            LoadSettingsFromServer();
+            var confCopy = Utils.DeepClone(ActiveConfig.Service);
+            var prof = confCopy.ActiveProfile;
+            if (blockLanInKeepRdp.HasValue) prof.BlockLanInboundKeepRdp = blockLanInKeepRdp.Value;
+            if (blockInetInKeepRdp.HasValue) prof.BlockInternetInboundKeepRdp = blockInetInKeepRdp.Value;
+            if (lanOut.HasValue) prof.LanOutboundBlockPolicy = lanOut.Value;
+            if (inetOut.HasValue) prof.InternetOutboundBlockPolicy = inetOut.Value;
+
+            ApplyFirewallSettings(confCopy);
+            UpdateDisplay();
         }
 
         private void UpdateProfilesTrayMenu()
@@ -634,15 +743,6 @@ namespace pylorak.TinyWall
                 return;
 
             SetMode(FirewallMode.BlockAll);
-            UpdateDisplay();
-        }
-
-        private void mnuModeLanOnly_Click(object? sender, EventArgs e)
-        {
-            if (!EnsureUnlockedServer())
-                return;
-
-            SetMode(FirewallMode.LanOnly);
             UpdateDisplay();
         }
 
@@ -2161,7 +2261,7 @@ namespace pylorak.TinyWall
 
         internal void ShowPendingBlockedQueueNow() => ShowPendingPopupQueueLoop();
 
-        internal void ShowBlockedManager(int initialTabIndex = 0)
+        internal void ShowBlockedManager(int initialTabIndex = BlockedManagerForm.NAV_INBOUND)
         {
             if (FlashIfOpen(typeof(BlockedManagerForm)))
                 return;

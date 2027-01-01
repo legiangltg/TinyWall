@@ -41,6 +41,8 @@ namespace pylorak.TinyWall.Tests
             TestWfpInternetworkAddrByteOrder();
             TestSvchostAndRulePresets();
             TestDirectionSeparationHelpers();
+            TestDirectionalScopePolicies();
+            TestProcessResourceSampler();
 
             Console.WriteLine();
             Console.WriteLine($"Summary: {Passed} passed, {Failed} failed.");
@@ -441,6 +443,98 @@ namespace pylorak.TinyWall.Tests
                 && !defCs.TrayLeftClickOpensDashboard
                 && defCs.TrayMiddleClickAction == "Connections",
                 "ControllerSettings defaults to AppAndIpAndPort, Auto direction, and Connections middle-click");
+        }
+
+        private static void TestDirectionalScopePolicies()
+        {
+            var cfg = new ServerConfiguration { ActiveProfileName = "Default" };
+            var appSubj = new ExecutableSubject(@"C:\Apps\client.exe");
+            cfg.ActiveProfile.AllowLocalSubnet = true;
+            cfg.ActiveProfile.AppExceptions.Add(new FirewallExceptionV3(appSubj, new TcpUdpPolicy(true)));
+
+            // 1. Block LAN Inbound (Keep RDP)
+            cfg.ActiveProfile.BlockLanInboundKeepRdp = true;
+            var qLanSmbIn = new ConnectionDiagnosticQuery { AppPath = appSubj.ExecutablePath, Protocol = Protocol.TCP, IsInbound = true, LocalPort = 445, RemoteAddress = IPAddress.Parse("192.168.1.50"), IsLocalNetwork = true };
+            var qLanRdpIn = new ConnectionDiagnosticQuery { AppPath = @"C:\Windows\System32\svchost.exe", Protocol = Protocol.TCP, IsInbound = true, LocalPort = 3389, RemoteAddress = IPAddress.Parse("192.168.1.50"), IsLocalNetwork = true };
+            var qInetWebIn = new ConnectionDiagnosticQuery { AppPath = appSubj.ExecutablePath, Protocol = Protocol.TCP, IsInbound = true, LocalPort = 80, RemoteAddress = IPAddress.Parse("8.8.8.8"), IsLocalNetwork = false };
+
+            Assert(!RuleMatchDiagnostics.Diagnose(qLanSmbIn, cfg, FirewallMode.Normal).IsAllowed, "BlockLanInboundKeepRdp blocks non-RDP LAN Inbound");
+            Assert(RuleMatchDiagnostics.Diagnose(qLanRdpIn, cfg, FirewallMode.Normal).IsAllowed, "BlockLanInboundKeepRdp preserves RDP 3389 LAN Inbound");
+            Assert(RuleMatchDiagnostics.Diagnose(qInetWebIn, cfg, FirewallMode.Normal).IsAllowed, "BlockLanInboundKeepRdp leaves Internet Inbound untouched");
+
+            // 2. Block Internet Inbound (Keep RDP)
+            cfg.ActiveProfile.BlockLanInboundKeepRdp = false;
+            cfg.ActiveProfile.BlockInternetInboundKeepRdp = true;
+            var qInetRdpIn = new ConnectionDiagnosticQuery { AppPath = @"C:\Windows\System32\svchost.exe", Protocol = Protocol.TCP, IsInbound = true, LocalPort = 3389, RemoteAddress = IPAddress.Parse("1.2.3.4"), IsLocalNetwork = false };
+            Assert(!RuleMatchDiagnostics.Diagnose(qInetWebIn, cfg, FirewallMode.Normal).IsAllowed, "BlockInternetInboundKeepRdp blocks non-RDP Internet Inbound");
+            Assert(RuleMatchDiagnostics.Diagnose(qInetRdpIn, cfg, FirewallMode.Normal).IsAllowed, "BlockInternetInboundKeepRdp preserves RDP 3389 Internet Inbound");
+            Assert(RuleMatchDiagnostics.Diagnose(qLanSmbIn, cfg, FirewallMode.Normal).IsAllowed, "BlockInternetInboundKeepRdp leaves LAN Inbound untouched");
+
+            // 3. Block LAN Outbound (With Rule Exceptions vs Strict)
+            cfg.ActiveProfile.BlockInternetInboundKeepRdp = false;
+            var qLanOutConfigured = new ConnectionDiagnosticQuery { AppPath = appSubj.ExecutablePath, Protocol = Protocol.TCP, IsInbound = false, RemotePort = 1433, RemoteAddress = IPAddress.Parse("192.168.1.10"), IsLocalNetwork = true };
+            var qLanOutUnconfigured = new ConnectionDiagnosticQuery { AppPath = @"C:\Apps\other.exe", Protocol = Protocol.TCP, IsInbound = false, RemotePort = 80, RemoteAddress = IPAddress.Parse("192.168.1.10"), IsLocalNetwork = true };
+
+            cfg.ActiveProfile.LanOutboundBlockPolicy = OutboundBlockScopePolicy.BlockWithExceptions;
+            Assert(!RuleMatchDiagnostics.Diagnose(qLanOutUnconfigured, cfg, FirewallMode.Normal).IsAllowed, "BlockLanOutbound WithExceptions blocks unconfigured LAN Outbound even with AllowLocalSubnet");
+            Assert(RuleMatchDiagnostics.Diagnose(qLanOutConfigured, cfg, FirewallMode.Normal).IsAllowed, "BlockLanOutbound WithExceptions permits configured App rule");
+
+            cfg.ActiveProfile.LanOutboundBlockPolicy = OutboundBlockScopePolicy.BlockStrict;
+            Assert(!RuleMatchDiagnostics.Diagnose(qLanOutConfigured, cfg, FirewallMode.Normal).IsAllowed, "BlockLanOutbound Strict blocks even configured App rule on LAN Outbound");
+
+            // 4. Block Internet Outbound (With Rule Exceptions vs Strict)
+            cfg.ActiveProfile.LanOutboundBlockPolicy = OutboundBlockScopePolicy.Default;
+            var qInetOutConfigured = new ConnectionDiagnosticQuery { AppPath = appSubj.ExecutablePath, Protocol = Protocol.TCP, IsInbound = false, RemotePort = 443, RemoteAddress = IPAddress.Parse("1.1.1.1"), IsLocalNetwork = false };
+            var qInetOutUnconfigured = new ConnectionDiagnosticQuery { AppPath = @"C:\Apps\other.exe", Protocol = Protocol.TCP, IsInbound = false, RemotePort = 443, RemoteAddress = IPAddress.Parse("1.1.1.1"), IsLocalNetwork = false };
+
+            cfg.ActiveProfile.InternetOutboundBlockPolicy = OutboundBlockScopePolicy.BlockWithExceptions;
+            Assert(!RuleMatchDiagnostics.Diagnose(qInetOutUnconfigured, cfg, FirewallMode.AllowOutgoing).IsAllowed, "BlockInternetOutbound WithExceptions blocks unconfigured Outbound even in AllowOutgoing");
+            Assert(RuleMatchDiagnostics.Diagnose(qInetOutConfigured, cfg, FirewallMode.AllowOutgoing).IsAllowed, "BlockInternetOutbound WithExceptions permits configured App rule");
+
+            cfg.ActiveProfile.InternetOutboundBlockPolicy = OutboundBlockScopePolicy.BlockStrict;
+            Assert(!RuleMatchDiagnostics.Diagnose(qInetOutConfigured, cfg, FirewallMode.AllowOutgoing).IsAllowed, "BlockInternetOutbound Strict blocks even configured App rule to Internet");
+
+            // 5. Serialization round-trip
+            cfg.ActiveProfile.BlockLanInboundKeepRdp = true;
+            cfg.ActiveProfile.BlockInternetInboundKeepRdp = true;
+            cfg.ActiveProfile.LanOutboundBlockPolicy = OutboundBlockScopePolicy.BlockWithExceptions;
+            cfg.ActiveProfile.InternetOutboundBlockPolicy = OutboundBlockScopePolicy.BlockStrict;
+            byte[] raw = SerializationHelper.Serialize(cfg);
+            var rt = SerializationHelper.Deserialize(raw, new ServerConfiguration());
+            Assert(rt.ActiveProfile.BlockLanInboundKeepRdp
+                && rt.ActiveProfile.BlockInternetInboundKeepRdp
+                && rt.ActiveProfile.LanOutboundBlockPolicy == OutboundBlockScopePolicy.BlockWithExceptions
+                && rt.ActiveProfile.InternetOutboundBlockPolicy == OutboundBlockScopePolicy.BlockStrict,
+                "ServerConfiguration SourceGen round-trip preserves all 6 directional scope policies");
+        }
+
+        private static void TestProcessResourceSampler()
+        {
+            var sampler = new ProcessResourceSampler();
+            var snap1 = sampler.SampleAllActiveProcesses();
+            uint curPid = unchecked((uint)System.Diagnostics.Process.GetCurrentProcess().Id);
+            Assert(snap1.TryGetValue(curPid, out var cur1) && cur1.WorkingSetBytes > 0,
+                "ProcessResourceSampler captures non-zero WorkingSet RAM for current process");
+
+            System.Threading.Thread.Sleep(80);
+            double dummy = 0;
+            for (int i = 0; i < 200000; ++i)
+                dummy += Math.Sqrt(i);
+            var snap2 = sampler.SampleAllActiveProcesses();
+            Assert(snap2.TryGetValue(curPid, out var cur2) && cur2.CpuPercent.HasValue && cur2.CpuPercent.Value >= 0.0 && dummy > 0,
+                "ProcessResourceSampler computes CPU percentage on subsequent snapshot");
+
+            Assert(ProcessResourceSampler.FormatCpuPercent(12.5).EndsWith("%", StringComparison.Ordinal)
+                && ProcessResourceSampler.FormatRam(1024 * 1024 * 10) == "10.00 MB"
+                && ProcessResourceSampler.FormatDiskIo(0, 0) == "-"
+                && PerProcessTrafficMonitor.TryParseFormattedBytes(ProcessResourceSampler.FormatDiskIo(2048, 4096), out long ioSum)
+                && ioSum == 6144,
+                "ProcessResourceSampler formatting & Disk I/O byte sorting helpers work cleanly");
+
+            Assert(ListViewItemComparer.TryParseLeadingNumber("2.5%", out double lowCpu)
+                && ListViewItemComparer.TryParseLeadingNumber("18.0%", out double highCpu)
+                && lowCpu < highCpu,
+                "ListViewItemComparer.TryParseLeadingNumber parses percentage strings accurately");
         }
     }
 }

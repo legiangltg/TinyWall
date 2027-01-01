@@ -17,6 +17,9 @@ namespace pylorak.TinyWall
 {
     internal sealed class StatisticsForm : Form
     {
+        private const int DayPageSize = 2000;
+        private const int MultiDayCap = 20000;
+
         private readonly TinyWallController Controller;
         private readonly DarkModeCS? DarkMode;
         private readonly WmPaintFilter? FilterApps;
@@ -26,6 +29,12 @@ namespace pylorak.TinyWall
         private readonly WmPaintFilter? FilterBandwidth;
 
         private readonly ComboBox cmbRange;
+        private readonly ComboBox cmbDay;
+        private readonly Button btnNewerDay;
+        private readonly Button btnOlderDay;
+        private readonly Button btnPrevPage;
+        private readonly Label lblPageInfo;
+        private readonly Button btnNextPage;
         private readonly ComboBox cmbDirectionFilter;
         private readonly Label lblSummary;
         private readonly TabControl tabs;
@@ -36,7 +45,11 @@ namespace pylorak.TinyWall
         private readonly ListView listAppBandwidth;
         private readonly System.Windows.Forms.Timer liveBandwidthTimer;
         private bool bandwidthMenuOpen;
+        private bool suppressNavEvents;
         private string lastHistorySummaryPrefix = string.Empty;
+        private HistoryDayInfo[] AvailableDays = Array.Empty<HistoryDayInfo>();
+        private int CurrentDayTotal;
+        private int CurrentPage;
         private List<ConnectionHistoryEntry> LastHistory = new();
         private DateTime LastCutoff = DateTime.MinValue;
 
@@ -48,32 +61,99 @@ namespace pylorak.TinyWall
             this.Text = Utils.T("Traffic && Block Statistics - TinyWall", "Thống kê lưu lượng && chặn - TinyWall");
             this.Icon = Resources.Icons.firewall;
             this.StartPosition = FormStartPosition.CenterParent;
-            this.ClientSize = new Size(920, 560);
-            this.MinimumSize = new Size(740, 420);
+            this.ClientSize = new Size(980, 580);
+            this.MinimumSize = new Size(820, 440);
             Utils.SetRightToLeft(this);
 
-            var lblRange = new Label { Text = Utils.T("Range:", "Khoảng thời gian:"), Location = new Point(12, 14), AutoSize = true };
+            var lblRange = new Label { Text = Utils.T("View:", "Xem:"), Location = new Point(12, 14), AutoSize = true };
             cmbRange = new ComboBox
             {
-                Location = new Point(Utils.IsVietnameseUi ? 124 : 62, 10),
-                Width = 150,
+                Location = new Point(52, 10),
+                Width = 175,
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
             cmbRange.Items.AddRange(new object[]
             {
-                Utils.T("All Time", "Tất cả thời gian"),
+                Utils.T("Today / Selected Day", "Hôm nay / Theo ngày"),
                 Utils.T("Last 24 Hours", "24 giờ qua"),
                 Utils.T("Last 7 Days", "7 ngày qua"),
-                Utils.T("Last 30 Days", "30 ngày qua")
+                Utils.T("Last 30 Days", "30 ngày qua"),
+                Utils.T("All Time (Latest 20k)", "Tất cả (20k mới nhất)")
             });
             cmbRange.SelectedIndex = 0;
-            cmbRange.SelectedIndexChanged += (_, _) => _ = LoadAndRenderAsync();
+            cmbRange.SelectedIndexChanged += (_, _) =>
+            {
+                if (suppressNavEvents)
+                    return;
+                CurrentPage = 0;
+                UpdatePagingControlsState();
+                _ = LoadAndRenderAsync(refreshDays: cmbRange.SelectedIndex == 0 && AvailableDays.Length == 0);
+            };
 
-            var lblDir = new Label { Text = Utils.T("Dir:", "Chiều:"), Location = new Point(Utils.IsVietnameseUi ? 282 : 220, 14), AutoSize = true };
+            cmbDay = new ComboBox
+            {
+                Location = new Point(233, 10),
+                Width = 165,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cmbDay.SelectedIndexChanged += (_, _) =>
+            {
+                if (!suppressNavEvents && (cmbDay.SelectedIndex >= 0))
+                {
+                    CurrentPage = 0;
+                    _ = LoadAndRenderAsync(refreshDays: false);
+                }
+            };
+
+            btnNewerDay = new Button { Text = "<", Location = new Point(402, 9), Size = new Size(28, 24), UseVisualStyleBackColor = true };
+            btnNewerDay.Click += (_, _) =>
+            {
+                if (cmbDay.SelectedIndex > 0)
+                    cmbDay.SelectedIndex--;
+            };
+
+            btnOlderDay = new Button { Text = ">", Location = new Point(432, 9), Size = new Size(28, 24), UseVisualStyleBackColor = true };
+            btnOlderDay.Click += (_, _) =>
+            {
+                if ((cmbDay.SelectedIndex >= 0) && (cmbDay.SelectedIndex + 1 < cmbDay.Items.Count))
+                    cmbDay.SelectedIndex++;
+            };
+
+            btnPrevPage = new Button { Text = Utils.T("< Prev Page", "< Trang trước"), Location = new Point(468, 9), Size = new Size(88, 24), UseVisualStyleBackColor = true };
+            btnPrevPage.Click += (_, _) =>
+            {
+                if (CurrentPage > 0)
+                {
+                    CurrentPage--;
+                    _ = LoadAndRenderAsync(refreshDays: false);
+                }
+            };
+
+            lblPageInfo = new Label
+            {
+                Location = new Point(560, 14),
+                Size = new Size(86, 18),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Text = "1/1"
+            };
+
+            btnNextPage = new Button { Text = Utils.T("Next Page >", "Trang sau >"), Location = new Point(650, 9), Size = new Size(88, 24), UseVisualStyleBackColor = true };
+            btnNextPage.Click += (_, _) =>
+            {
+                int totalPages = Math.Max(1, (CurrentDayTotal + DayPageSize - 1) / DayPageSize);
+                if (CurrentPage + 1 < totalPages)
+                {
+                    CurrentPage++;
+                    _ = LoadAndRenderAsync(refreshDays: false);
+                }
+            };
+
+            var lblDir = new Label { Text = Utils.T("Dir:", "Chiều:"), Location = new Point(746, 14), AutoSize = true };
             cmbDirectionFilter = new ComboBox
             {
-                Location = new Point(Utils.IsVietnameseUi ? 326 : 254, 10),
-                Width = 152,
+                Location = new Point(786, 10),
+                Width = 182,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
             cmbDirectionFilter.Items.AddRange(new object[]
@@ -85,22 +165,22 @@ namespace pylorak.TinyWall
             cmbDirectionFilter.SelectedIndex = 0;
             cmbDirectionFilter.SelectedIndexChanged += (_, _) =>
             {
-                if (LastHistory.Count > 0)
-                    RebuildStats(LastHistory, LastCutoff);
+                if (!suppressNavEvents)
+                    _ = RenderFromCurrentDataAsync();
             };
 
             lblSummary = new Label
             {
-                Location = new Point(Utils.IsVietnameseUi ? 486 : 414, 14),
-                Size = new Size(Utils.IsVietnameseUi ? 422 : 494, 20),
+                Location = new Point(12, 40),
+                Size = new Size(956, 20),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 AutoEllipsis = true
             };
 
             tabs = new TabControl
             {
-                Location = new Point(12, 42),
-                Size = new Size(896, 466),
+                Location = new Point(12, 64),
+                Size = new Size(956, 464),
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
             };
 
@@ -227,7 +307,7 @@ namespace pylorak.TinyWall
             var btnExportCsv = new Button
             {
                 Text = Utils.T("Export CSV", "Xuất CSV"),
-                Location = new Point(12, 518),
+                Location = new Point(12, 538),
                 Size = new Size(100, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left
             };
@@ -236,23 +316,29 @@ namespace pylorak.TinyWall
             var btnRefresh = new Button
             {
                 Text = Utils.T("Refresh", "Làm mới"),
-                Location = new Point(714, 518),
+                Location = new Point(774, 538),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right
             };
-            btnRefresh.Click += (_, _) => _ = LoadAndRenderAsync();
+            btnRefresh.Click += (_, _) => _ = LoadAndRenderAsync(refreshDays: true);
 
             var btnClose = new Button
             {
                 Text = Utils.T("Close", "Đóng"),
-                Location = new Point(816, 518),
+                Location = new Point(876, 538),
                 Size = new Size(92, 30),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 DialogResult = DialogResult.OK
             };
 
             this.CancelButton = btnClose;
-            this.Controls.AddRange(new Control[] { lblRange, cmbRange, lblDir, cmbDirectionFilter, lblSummary, tabs, btnExportCsv, btnRefresh, btnClose });
+            this.Controls.AddRange(new Control[]
+            {
+                lblRange, cmbRange, cmbDay, btnNewerDay, btnOlderDay,
+                btnPrevPage, lblPageInfo, btnNextPage,
+                lblDir, cmbDirectionFilter, lblSummary, tabs,
+                btnExportCsv, btnRefresh, btnClose
+            });
 
             if (Utils.IsDarkModeActive(ActiveConfig.Controller))
             {
@@ -265,7 +351,7 @@ namespace pylorak.TinyWall
             }
 
             liveBandwidthTimer.Start();
-            _ = LoadAndRenderAsync();
+            _ = LoadAndRenderAsync(refreshDays: true);
         }
 
         private ListView CreateStyledListView(bool isIpCol0)
@@ -364,7 +450,22 @@ namespace pylorak.TinyWall
             tabs.TabPages.Add(page);
         }
 
-        private async Task LoadAndRenderAsync()
+        private void UpdatePagingControlsState()
+        {
+            bool byDay = (cmbRange.SelectedIndex == 0);
+            cmbDay.Enabled = byDay && (AvailableDays.Length > 0);
+            btnNewerDay.Enabled = byDay && (cmbDay.SelectedIndex > 0);
+            btnOlderDay.Enabled = byDay && (cmbDay.SelectedIndex >= 0) && (cmbDay.SelectedIndex + 1 < cmbDay.Items.Count);
+
+            int totalPages = byDay ? Math.Max(1, (CurrentDayTotal + DayPageSize - 1) / DayPageSize) : 1;
+            btnPrevPage.Enabled = byDay && (CurrentPage > 0);
+            btnNextPage.Enabled = byDay && (CurrentPage + 1 < totalPages);
+            lblPageInfo.Text = byDay
+                ? $"{Math.Min(CurrentPage + 1, totalPages)}/{totalPages}"
+                : Utils.T("Batch", "Gộp");
+        }
+
+        private async Task LoadAndRenderAsync(bool refreshDays = false)
         {
             int gen = ++LoadGeneration;
             int rangeIdx = cmbRange.SelectedIndex;
@@ -377,210 +478,305 @@ namespace pylorak.TinyWall
             };
 
             lblSummary.Text = Utils.T("Loading statistics...", "Đang tải dữ liệu thống kê...");
+            btnPrevPage.Enabled = btnNextPage.Enabled = btnNewerDay.Enabled = btnOlderDay.Enabled = false;
 
-            List<ConnectionHistoryEntry> history = await Task.Run(() =>
+            if (refreshDays || (AvailableDays.Length == 0))
             {
-                var list = new List<ConnectionHistoryEntry>();
+                string? prevDay = (cmbDay.SelectedIndex >= 0 && cmbDay.SelectedIndex < AvailableDays.Length)
+                    ? AvailableDays[cmbDay.SelectedIndex].Date
+                    : null;
+
+                var days = await Task.Run(() =>
+                {
+                    try { return GlobalInstances.Controller.ReadConnectionHistoryDays(out _); }
+                    catch { return Array.Empty<HistoryDayInfo>(); }
+                });
+
+                if (this.IsDisposed || (gen != LoadGeneration))
+                    return;
+
+                AvailableDays = days;
+                suppressNavEvents = true;
                 try
                 {
-                    var days = GlobalInstances.Controller.ReadConnectionHistoryDays(out _);
-                    string minDayIso = (cutoff == DateTime.MinValue)
-                        ? string.Empty
-                        : cutoff.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
-                    foreach (var d in days)
+                    cmbDay.Items.Clear();
+                    string todayIso = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    int targetIdx = 0;
+                    for (int i = 0; i < AvailableDays.Length; ++i)
                     {
-                        if (!string.IsNullOrEmpty(minDayIso) && (string.CompareOrdinal(d.Date, minDayIso) < 0))
-                            continue;
+                        var d = AvailableDays[i];
+                        bool isToday = string.Equals(d.Date, todayIso, StringComparison.Ordinal);
+                        string label = isToday
+                            ? Utils.T($"{d.Date} (Today: {d.Count:N0})", $"{d.Date} (Hôm nay: {d.Count:N0})")
+                            : $"{d.Date} ({d.Count:N0})";
+                        cmbDay.Items.Add(label);
 
-                        const int PageSize = 4000;
-                        int offset = 0;
-                        while (true)
+                        if (!string.IsNullOrEmpty(prevDay) && string.Equals(d.Date, prevDay, StringComparison.Ordinal))
+                            targetIdx = i;
+                        else if (string.IsNullOrEmpty(prevDay) && isToday)
+                            targetIdx = i;
+                    }
+                    if (cmbDay.Items.Count > 0)
+                        cmbDay.SelectedIndex = targetIdx;
+                }
+                finally
+                {
+                    suppressNavEvents = false;
+                }
+            }
+
+            string? selectedDay = (cmbDay.SelectedIndex >= 0 && cmbDay.SelectedIndex < AvailableDays.Length)
+                ? AvailableDays[cmbDay.SelectedIndex].Date
+                : null;
+            int pageToLoad = CurrentPage;
+
+            var (history, dayTotal) = await Task.Run(() =>
+            {
+                var list = new List<ConnectionHistoryEntry>();
+                int dayCnt = 0;
+                try
+                {
+                    if (rangeIdx == 0)
+                    {
+                        if (!string.IsNullOrEmpty(selectedDay))
                         {
-                            var page = GlobalInstances.Controller.ReadConnectionHistoryDayPage(d.Date, offset, PageSize, false, out int dayTotal);
-                            if (page.Length == 0)
-                                break;
+                            var page = GlobalInstances.Controller.ReadConnectionHistoryDayPage(
+                                selectedDay!, pageToLoad * DayPageSize, DayPageSize, true, out dayCnt);
                             list.AddRange(page);
-                            offset += page.Length;
-                            if (offset >= dayTotal)
+                        }
+                    }
+                    else
+                    {
+                        string minDayIso = (cutoff == DateTime.MinValue)
+                            ? string.Empty
+                            : cutoff.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+                        foreach (var d in AvailableDays)
+                        {
+                            if (gen != LoadGeneration || this.IsDisposed)
+                                break;
+                            if (!string.IsNullOrEmpty(minDayIso) && (string.CompareOrdinal(d.Date, minDayIso) < 0))
+                                continue;
+
+                            int offset = 0;
+                            while ((gen == LoadGeneration) && !this.IsDisposed && (list.Count < MultiDayCap))
+                            {
+                                int take = Math.Min(DayPageSize, MultiDayCap - list.Count);
+                                var page = GlobalInstances.Controller.ReadConnectionHistoryDayPage(d.Date, offset, take, true, out int dt);
+                                if (page.Length == 0)
+                                    break;
+                                list.AddRange(page);
+                                offset += page.Length;
+                                if (offset >= dt)
+                                    break;
+                            }
+                            if (list.Count >= MultiDayCap)
                                 break;
                         }
+                        dayCnt = list.Count;
                     }
                 }
                 catch { }
-                return list;
+                return (list, dayCnt);
             });
 
             if (this.IsDisposed || (gen != LoadGeneration))
                 return;
 
-            RebuildStats(history, cutoff);
-        }
-
-        private void RebuildStats(List<ConnectionHistoryEntry> history, DateTime cutoff)
-        {
+            CurrentDayTotal = dayTotal;
             LastHistory = history;
             LastCutoff = cutoff;
+            UpdatePagingControlsState();
 
+            await RenderFromCurrentDataAsync(gen);
+        }
+
+        private async Task RenderFromCurrentDataAsync(int? existingGen = null)
+        {
+            int gen = existingGen ?? ++LoadGeneration;
             int dirMode = cmbDirectionFilter.SelectedIndex;
-            var scoped = history.Where(e =>
+            DateTime cutoff = LastCutoff;
+            var history = LastHistory;
+
+            var computed = await Task.Run(() =>
             {
-                if (cutoff != DateTime.MinValue && e.Timestamp < cutoff)
-                    return false;
-                if (dirMode == 1 && !Utils.IsInboundDirectionText(e.Direction))
-                    return false;
-                if (dirMode == 2 && !Utils.IsOutboundDirectionText(e.Direction))
-                    return false;
-                return true;
-            }).ToList();
+                var appRows = new List<ListViewItem>();
+                var targetRows = new List<ListViewItem>();
+                var dayRows = new List<ListViewItem>();
 
-            int totalBlocked = 0;
-            int totalBlockedIn = 0;
-            int totalBlockedOut = 0;
-            int totalClosed = 0;
-            int blockedInternet = 0;
-            int blockedLocal = 0;
-
-            var appAgg = new Dictionary<string, (string Name, int Count, int InCount, int OutCount, DateTime Last, Dictionary<string, int> Reasons)>(StringComparer.OrdinalIgnoreCase);
-            var targetAgg = new Dictionary<string, (string Network, int Blocked, int InBlocked, int OutBlocked, int Closed, DateTime Last)>(StringComparer.OrdinalIgnoreCase);
-            var dayAgg = new Dictionary<DateTime, (int BlockedIn, int BlockedOut, int BlockedNet, int BlockedLocal, int Closed)>();
-
-            foreach (var e in scoped)
-            {
-                bool isIn = Utils.IsInboundDirectionText(e.Direction);
-                bool isOut = Utils.IsOutboundDirectionText(e.Direction);
-
-                if (e.Event == ConnectionHistoryEvent.Blocked)
+                var scoped = history.Where(e =>
                 {
-                    totalBlocked++;
-                    if (isIn) totalBlockedIn++;
-                    else if (isOut) totalBlockedOut++;
+                    if (cutoff != DateTime.MinValue && e.Timestamp < cutoff)
+                        return false;
+                    if (dirMode == 1 && !Utils.IsInboundDirectionText(e.Direction))
+                        return false;
+                    if (dirMode == 2 && !Utils.IsOutboundDirectionText(e.Direction))
+                        return false;
+                    return true;
+                }).ToList();
 
-                    if (string.Equals(e.Network, "Internet", StringComparison.OrdinalIgnoreCase))
-                        blockedInternet++;
-                    else
-                        blockedLocal++;
+                int totalBlocked = 0;
+                int totalBlockedIn = 0;
+                int totalBlockedOut = 0;
+                int totalClosed = 0;
+                int blockedInternet = 0;
+                int blockedLocal = 0;
 
-                    string appKey = !string.IsNullOrEmpty(e.AppPath) ? e.AppPath : (!string.IsNullOrEmpty(e.ProcessName) ? e.ProcessName : Utils.T("(Unknown)", "(Không rõ)"));
-                    string appName = !string.IsNullOrEmpty(e.ProcessName) ? e.ProcessName : Path.GetFileName(appKey);
-                    if (!appAgg.TryGetValue(appKey, out var aStat))
-                        aStat = (appName, 0, 0, 0, DateTime.MinValue, new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
-                    aStat.Count++;
-                    if (isIn) aStat.InCount++;
-                    else if (isOut) aStat.OutCount++;
-                    if (e.Timestamp > aStat.Last)
-                        aStat.Last = e.Timestamp;
-                    string r = string.IsNullOrEmpty(e.Reason) ? Utils.T("Blocked", "Đã chặn") : e.Reason;
-                    aStat.Reasons.TryGetValue(r, out int rc);
-                    aStat.Reasons[r] = rc + 1;
-                    appAgg[appKey] = aStat;
-                }
-                else if (e.Event == ConnectionHistoryEvent.Closed)
+                var appAgg = new Dictionary<string, (string Name, int Count, int InCount, int OutCount, DateTime Last, Dictionary<string, int> Reasons)>(StringComparer.OrdinalIgnoreCase);
+                var targetAgg = new Dictionary<string, (string Network, int Blocked, int InBlocked, int OutBlocked, int Closed, DateTime Last)>(StringComparer.OrdinalIgnoreCase);
+                var dayAgg = new Dictionary<DateTime, (int BlockedIn, int BlockedOut, int BlockedNet, int BlockedLocal, int Closed)>();
+
+                foreach (var e in scoped)
                 {
-                    totalClosed++;
-                }
+                    bool isIn = Utils.IsInboundDirectionText(e.Direction);
+                    bool isOut = Utils.IsOutboundDirectionText(e.Direction);
 
-                if (!string.IsNullOrWhiteSpace(e.RemoteAddress) && (e.RemoteAddress != "0.0.0.0") && (e.RemoteAddress != "::"))
-                {
-                    if (!targetAgg.TryGetValue(e.RemoteAddress, out var tStat))
-                        tStat = (e.Network, 0, 0, 0, 0, DateTime.MinValue);
                     if (e.Event == ConnectionHistoryEvent.Blocked)
                     {
-                        tStat.Blocked++;
-                        if (isIn) tStat.InBlocked++;
-                        else if (isOut) tStat.OutBlocked++;
+                        totalBlocked++;
+                        if (isIn) totalBlockedIn++;
+                        else if (isOut) totalBlockedOut++;
+
+                        if (string.Equals(e.Network, "Internet", StringComparison.OrdinalIgnoreCase))
+                            blockedInternet++;
+                        else
+                            blockedLocal++;
+
+                        string appKey = !string.IsNullOrEmpty(e.AppPath) ? e.AppPath : (!string.IsNullOrEmpty(e.ProcessName) ? e.ProcessName : Utils.T("(Unknown)", "(Không rõ)"));
+                        string appName = !string.IsNullOrEmpty(e.ProcessName) ? e.ProcessName : Path.GetFileName(appKey);
+                        if (!appAgg.TryGetValue(appKey, out var aStat))
+                            aStat = (appName, 0, 0, 0, DateTime.MinValue, new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
+                        aStat.Count++;
+                        if (isIn) aStat.InCount++;
+                        else if (isOut) aStat.OutCount++;
+                        if (e.Timestamp > aStat.Last)
+                            aStat.Last = e.Timestamp;
+                        string r = string.IsNullOrEmpty(e.Reason) ? Utils.T("Blocked", "Đã chặn") : e.Reason;
+                        aStat.Reasons.TryGetValue(r, out int rc);
+                        aStat.Reasons[r] = rc + 1;
+                        appAgg[appKey] = aStat;
                     }
                     else if (e.Event == ConnectionHistoryEvent.Closed)
                     {
-                        tStat.Closed++;
+                        totalClosed++;
                     }
-                    if (e.Timestamp > tStat.Last)
-                        tStat.Last = e.Timestamp;
-                    if (string.IsNullOrEmpty(tStat.Network) && !string.IsNullOrEmpty(e.Network))
-                        tStat.Network = e.Network;
-                    targetAgg[e.RemoteAddress] = tStat;
+
+                    if (!string.IsNullOrWhiteSpace(e.RemoteAddress) && (e.RemoteAddress != "0.0.0.0") && (e.RemoteAddress != "::"))
+                    {
+                        if (!targetAgg.TryGetValue(e.RemoteAddress, out var tStat))
+                            tStat = (e.Network, 0, 0, 0, 0, DateTime.MinValue);
+                        if (e.Event == ConnectionHistoryEvent.Blocked)
+                        {
+                            tStat.Blocked++;
+                            if (isIn) tStat.InBlocked++;
+                            else if (isOut) tStat.OutBlocked++;
+                        }
+                        else if (e.Event == ConnectionHistoryEvent.Closed)
+                        {
+                            tStat.Closed++;
+                        }
+                        if (e.Timestamp > tStat.Last)
+                            tStat.Last = e.Timestamp;
+                        if (string.IsNullOrEmpty(tStat.Network) && !string.IsNullOrEmpty(e.Network))
+                            tStat.Network = e.Network;
+                        targetAgg[e.RemoteAddress] = tStat;
+                    }
+
+                    DateTime day = e.Timestamp.Date;
+                    dayAgg.TryGetValue(day, out var dStat);
+                    if (e.Event == ConnectionHistoryEvent.Blocked)
+                    {
+                        if (isIn) dStat.BlockedIn++;
+                        else if (isOut) dStat.BlockedOut++;
+                        if (string.Equals(e.Network, "Internet", StringComparison.OrdinalIgnoreCase))
+                            dStat.BlockedNet++;
+                        else
+                            dStat.BlockedLocal++;
+                    }
+                    else if (e.Event == ConnectionHistoryEvent.Closed)
+                    {
+                        dStat.Closed++;
+                    }
+                    dayAgg[day] = dStat;
                 }
 
-                DateTime day = e.Timestamp.Date;
-                dayAgg.TryGetValue(day, out var dStat);
-                if (e.Event == ConnectionHistoryEvent.Blocked)
+                foreach (var kv in appAgg.OrderByDescending(x => x.Value.Count).Take(200))
                 {
-                    if (isIn) dStat.BlockedIn++;
-                    else if (isOut) dStat.BlockedOut++;
-                    if (string.Equals(e.Network, "Internet", StringComparison.OrdinalIgnoreCase))
-                        dStat.BlockedNet++;
-                    else
-                        dStat.BlockedLocal++;
+                    string topReason = kv.Value.Reasons.OrderByDescending(r => r.Value).Select(r => r.Key).FirstOrDefault() ?? string.Empty;
+                    var li = new ListViewItem(kv.Value.Name);
+                    li.SubItems.Add(kv.Value.Count.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(kv.Value.InCount.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(kv.Value.OutCount.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(kv.Value.Last.ToString("yyyy/MM/dd HH:mm:ss"));
+                    li.SubItems.Add(topReason);
+                    li.SubItems.Add(kv.Key);
+                    appRows.Add(li);
                 }
-                else if (e.Event == ConnectionHistoryEvent.Closed)
+
+                var fwdDns = DnsCacheResolver.SnapshotIpToDomainMap();
+                foreach (var kv in targetAgg.OrderByDescending(x => x.Value.Blocked + x.Value.Closed).Take(300))
                 {
-                    dStat.Closed++;
+                    fwdDns.TryGetValue(kv.Key, out string? domain);
+                    var li = new ListViewItem(kv.Key);
+                    li.SubItems.Add(domain ?? string.Empty);
+                    li.SubItems.Add(kv.Value.Network);
+                    li.SubItems.Add(kv.Value.Blocked.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(kv.Value.InBlocked.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(kv.Value.OutBlocked.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(kv.Value.Closed.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(kv.Value.Last.ToString("yyyy/MM/dd HH:mm:ss"));
+                    targetRows.Add(li);
                 }
-                dayAgg[day] = dStat;
-            }
+
+                foreach (var kv in dayAgg.OrderByDescending(x => x.Key))
+                {
+                    int tot = kv.Value.BlockedNet + kv.Value.BlockedLocal + kv.Value.Closed;
+                    var li = new ListViewItem(kv.Key.ToString("yyyy-MM-dd"));
+                    li.SubItems.Add(kv.Value.BlockedIn.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(kv.Value.BlockedOut.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(kv.Value.BlockedNet.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(kv.Value.BlockedLocal.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(kv.Value.Closed.ToString("N0", CultureInfo.InvariantCulture));
+                    li.SubItems.Add(tot.ToString("N0", CultureInfo.InvariantCulture));
+                    dayRows.Add(li);
+                }
+
+                var activeRows = CollectLiveActiveSnapshotRows();
+                return (totalBlocked, totalBlockedIn, totalBlockedOut, totalClosed, scoped.Count, appRows, targetRows, dayRows, activeRows);
+            });
+
+            if (this.IsDisposed || (gen != LoadGeneration))
+                return;
+
+            string dayHint = (cmbRange.SelectedIndex == 0 && CurrentDayTotal > 0)
+                ? Utils.T($" | Page {CurrentPage + 1}: {computed.Item5:N0}/{CurrentDayTotal:N0}", $" | Trang {CurrentPage + 1}: {computed.Item5:N0}/{CurrentDayTotal:N0}")
+                : Utils.T($" | Rows: {computed.Item5:N0}", $" | Số dòng: {computed.Item5:N0}");
 
             lastHistorySummaryPrefix = Utils.T(
-                $"Blocked: {totalBlocked:N0} (⬇In:{totalBlockedIn:N0} | ⬆Out:{totalBlockedOut:N0}) | Closed: {totalClosed:N0}",
-                $"Đã chặn: {totalBlocked:N0} (⬇Vào:{totalBlockedIn:N0} | ⬆Ra:{totalBlockedOut:N0}) | Đóng: {totalClosed:N0}");
+                $"Blocked: {computed.totalBlocked:N0} (⬇In:{computed.totalBlockedIn:N0} | ⬆Out:{computed.totalBlockedOut:N0}) | Closed: {computed.totalClosed:N0}{dayHint}",
+                $"Đã chặn: {computed.totalBlocked:N0} (⬇Vào:{computed.totalBlockedIn:N0} | ⬆Ra:{computed.totalBlockedOut:N0}) | Đóng: {computed.totalClosed:N0}{dayHint}");
             lblSummary.Text = lastHistorySummaryPrefix;
 
-            // Tab 1: Top Blocked Apps
             listBlockedApps.BeginUpdate();
             listBlockedApps.Items.Clear();
-            foreach (var kv in appAgg.OrderByDescending(x => x.Value.Count).Take(200))
-            {
-                string topReason = kv.Value.Reasons.OrderByDescending(r => r.Value).Select(r => r.Key).FirstOrDefault() ?? string.Empty;
-                var li = new ListViewItem(kv.Value.Name);
-                li.SubItems.Add(kv.Value.Count.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(kv.Value.InCount.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(kv.Value.OutCount.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(kv.Value.Last.ToString("yyyy/MM/dd HH:mm:ss"));
-                li.SubItems.Add(topReason);
-                li.SubItems.Add(kv.Key);
-                listBlockedApps.Items.Add(li);
-            }
+            listBlockedApps.Items.AddRange(computed.appRows.ToArray());
             listBlockedApps.EndUpdate();
 
-            // Tab 2: Top Remote Targets
-            var fwdDns = DnsCacheResolver.SnapshotIpToDomainMap();
             listTargets.BeginUpdate();
             listTargets.Items.Clear();
-            foreach (var kv in targetAgg.OrderByDescending(x => x.Value.Blocked + x.Value.Closed).Take(300))
-            {
-                fwdDns.TryGetValue(kv.Key, out string? domain);
-                var li = new ListViewItem(kv.Key);
-                li.SubItems.Add(domain ?? string.Empty);
-                li.SubItems.Add(kv.Value.Network);
-                li.SubItems.Add(kv.Value.Blocked.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(kv.Value.InBlocked.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(kv.Value.OutBlocked.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(kv.Value.Closed.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(kv.Value.Last.ToString("yyyy/MM/dd HH:mm:ss"));
-                listTargets.Items.Add(li);
-            }
+            listTargets.Items.AddRange(computed.targetRows.ToArray());
             listTargets.EndUpdate();
 
-            // Tab 3: Daily Activity
             listDaily.BeginUpdate();
             listDaily.Items.Clear();
-            foreach (var kv in dayAgg.OrderByDescending(x => x.Key))
-            {
-                int tot = kv.Value.BlockedNet + kv.Value.BlockedLocal + kv.Value.Closed;
-                var li = new ListViewItem(kv.Key.ToString("yyyy-MM-dd"));
-                li.SubItems.Add(kv.Value.BlockedIn.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(kv.Value.BlockedOut.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(kv.Value.BlockedNet.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(kv.Value.BlockedLocal.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(kv.Value.Closed.ToString("N0", CultureInfo.InvariantCulture));
-                li.SubItems.Add(tot.ToString("N0", CultureInfo.InvariantCulture));
-                listDaily.Items.Add(li);
-            }
+            listDaily.Items.AddRange(computed.dayRows.ToArray());
             listDaily.EndUpdate();
 
-            // Tab 4: Live Active Snapshot
-            BuildLiveActiveSnapshot();
+            listActive.BeginUpdate();
+            listActive.Items.Clear();
+            listActive.Items.AddRange(computed.activeRows.ToArray());
+            listActive.EndUpdate();
 
-            // Tab 5: Per-App Session Bandwidth
             RefreshAppBandwidthTab();
         }
 
@@ -685,7 +881,7 @@ namespace pylorak.TinyWall
             try { Clipboard.SetText(text); } catch { }
         }
 
-        private void BuildLiveActiveSnapshot()
+        private static List<ListViewItem> CollectLiveActiveSnapshotRows()
         {
             var localSubnets = NetworkClassifier.GetLocalSubnets();
             var procPathCache = new Dictionary<uint, string>();
@@ -745,8 +941,7 @@ namespace pylorak.TinyWall
             }
             catch { }
 
-            listActive.BeginUpdate();
-            listActive.Items.Clear();
+            var rows = new List<ListViewItem>(activeAgg.Count);
             foreach (var kv in activeAgg.OrderByDescending(x => x.Value.ActiveTcp + x.Value.Listen))
             {
                 var li = new ListViewItem(kv.Key);
@@ -754,9 +949,9 @@ namespace pylorak.TinyWall
                 li.SubItems.Add(kv.Value.Listen.ToString("N0", CultureInfo.InvariantCulture));
                 li.SubItems.Add(kv.Value.Net.ToString("N0", CultureInfo.InvariantCulture));
                 li.SubItems.Add(kv.Value.Local.ToString("N0", CultureInfo.InvariantCulture));
-                listActive.Items.Add(li);
+                rows.Add(li);
             }
-            listActive.EndUpdate();
+            return rows;
         }
 
         private void ExportActiveTabCsv()

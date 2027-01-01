@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("TinyWall.Tests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("ReleaseNew")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+8c06f99ae8d78fc28bfda9c51a62ecbe897d0b4d")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+b1464e53b5173197eb9fe5a777d88b2df751ddc3")]
 [assembly: System.Reflection.AssemblyProductAttribute("TinyWall.Tests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("TinyWall.Tests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

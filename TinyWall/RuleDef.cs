@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Runtime.Serialization;
 using System.Text.Json.Serialization;
 
@@ -20,6 +20,7 @@ namespace pylorak.TinyWall
     public class RuleDef
     {
         public static readonly string LOCALSUBNET_ID = "LocalSubnet";
+        public static readonly string NOT_LOCALSUBNET_ID = "!LocalSubnet";
 
         [DataMember]
         public string? Name;

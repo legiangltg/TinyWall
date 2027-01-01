@@ -176,29 +176,10 @@ namespace pylorak.TinyWall
             TmpConfig = new ConfigContainer(service, controller);
             TmpConfig.Service.Normalize();
 
-            var btnEditBlocklists = new Button
-            {
-                Text = Utils.T("Edit Blocklists...", "Soạn Blocklists..."),
-                Size = new Size(135, 28),
-                UseVisualStyleBackColor = true
-            };
-            btnEditBlocklists.Location = new Point(Math.Max(tableLayoutPanel1.Right, groupBox1.Right) + 18, tableLayoutPanel1.Top + 52);
-            btnEditBlocklists.Click += (_, _) =>
-            {
-                TmpConfig.Service.Blocklists.EnableBlocklists = chkEnableBlocklists.Checked;
-                TmpConfig.Service.Blocklists.EnablePortBlocklist = chkBlockMalwarePorts.Checked;
-                TmpConfig.Service.Blocklists.EnableHostsBlocklist = chkHostsBlocklist.Checked;
-
-                using var bf = new BlocklistEditorForm(null, TmpConfig.Service.Blocklists);
-                if (bf.ShowDialog(this) == DialogResult.OK)
-                {
-                    chkEnableBlocklists.Checked = TmpConfig.Service.Blocklists.EnableBlocklists;
-                    chkBlockMalwarePorts.Checked = TmpConfig.Service.Blocklists.EnablePortBlocklist;
-                    chkHostsBlocklist.Checked = TmpConfig.Service.Blocklists.EnableHostsBlocklist;
-                    chkEnableBlocklists_CheckedChanged(this, EventArgs.Empty);
-                }
-            };
-            tabPage1.Controls.Add(btnEditBlocklists);
+            // Rules management lives solely in BlockedManagerForm (Inbound / Outbound Rules)
+            // and blocklist editing lives in Dashboard / Domains & Hosts, avoiding duplicate UI.
+            if (tabControl1.TabPages.Contains(tabPage3))
+                tabControl1.TabPages.Remove(tabPage3);
 
             chkNotifyBlockedApp = new CheckBox
             {
@@ -444,8 +425,9 @@ namespace pylorak.TinyWall
                 listRecommendedGlobalProfiles.EndUpdate();
                 listOptionalGlobalProfiles.EndUpdate();
 
-                // Fill list of applications
-                RebuildExceptionsList();
+                // Fill list of applications only if the Applications tab is shown
+                if (tabControl1.TabPages.Contains(tabPage3))
+                    RebuildExceptionsList();
             }
             finally
             {
@@ -455,6 +437,9 @@ namespace pylorak.TinyWall
 
         private void RebuildExceptionsList()
         {
+            if (!tabControl1.TabPages.Contains(tabPage3))
+                return;
+
             IconScanner.CancelScan();
             AppPackageList = new UwpPackageList();
 
@@ -974,7 +959,8 @@ namespace pylorak.TinyWall
 
             Utils.SetDoubleBuffering(listApplications, true);
             listApplications.ListViewItemSorter = new ListViewItemComparer(0, IconList);
-            tabControl1.SelectedIndex = TmpConfig.Controller.SettingsTabIndex;
+            int clampedTab = Math.Min(Math.Max(0, TmpConfig.Controller.SettingsTabIndex), Math.Max(0, tabControl1.TabPages.Count - 1));
+            tabControl1.SelectedIndex = clampedTab;
 
             comboLanguages.Items.Add(new IdWithName("auto", "Automatic"));
             comboLanguages.Items.Add(new IdWithName("bg", "български"));

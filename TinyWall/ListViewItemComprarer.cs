@@ -72,13 +72,15 @@ namespace pylorak.TinyWall
             return String.Compare(a, b, StringComparison.CurrentCultureIgnoreCase);
         }
 
-        private static bool TryParseLeadingNumber(string text, out double val)
+        internal static bool TryParseLeadingNumber(string text, out double val)
         {
             val = 0;
             if (string.IsNullOrWhiteSpace(text))
                 return false;
 
             string cleaned = text.Trim().Replace(",", string.Empty);
+            if (cleaned.EndsWith("%", StringComparison.Ordinal))
+                cleaned = cleaned.Substring(0, cleaned.Length - 1).Trim();
             int dashIdx = cleaned.IndexOf('-');
             if (dashIdx > 0)
                 cleaned = cleaned.Substring(0, dashIdx).Trim();

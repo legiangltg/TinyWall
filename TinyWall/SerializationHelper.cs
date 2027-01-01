@@ -70,6 +70,7 @@ namespace pylorak.TinyWall
     [JsonSerializable(typeof(BlockListSettings))]
     [JsonSerializable(typeof(BlocklistSubscription))]
     [JsonSerializable(typeof(BlocklistTarget))]
+    [JsonSerializable(typeof(OutboundBlockScopePolicy))]
     [JsonSerializable(typeof(ControllerSettings))]
     [JsonSerializable(typeof(UpdateDescriptor))]
     [JsonSerializable(typeof(ConfigContainer))]

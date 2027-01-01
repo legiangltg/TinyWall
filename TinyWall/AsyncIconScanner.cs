@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -44,43 +44,61 @@ namespace pylorak.TinyWall
 
                         if (!is_icon_new || (icon is not null))
                         {
-                            listView.BeginInvoke((MethodInvoker)delegate
+                            if (listView.IsDisposed || !listView.IsHandleCreated)
                             {
-                                if (listView.IsDisposed)
-                                {
-                                    icon?.Dispose();
-                                    return;
-                                }
+                                icon?.Dispose();
+                                continue;
+                            }
 
-                                try
+                            try
+                            {
+                                listView.BeginInvoke((MethodInvoker)delegate
                                 {
-                                    if (is_icon_new)
+                                    if (listView.IsDisposed)
                                     {
-                                        if (!imageList.Images.ContainsKey(icon_path))
-                                        {
-                                            imageList.Images.Add(icon_path, icon);
-                                            _ = imageList.Handle;  // Ensure native HIMAGELIST has independent copy
-                                        }
-                                        icon?.Dispose();  // Safe: managed HBITMAP freed, imageList already has copy
-                                        icon_idx = imageList.Images.IndexOfKey(icon_path);
-                                        LoadedIcons.TryAdd(icon_path, icon_idx);
+                                        icon?.Dispose();
+                                        return;
                                     }
-                                    li.ImageIndex = icon_idx;
-                                }
-                                // Ignore any errors during icon loading, it is purely aesthetical
-                                catch { }
 
-                                // Live-update listview, but throttle to conserve CPU since this is pretty expensive
-                                if (st.ElapsedMilliseconds >= 200)
-                                {
-                                    st.Restart();
-                                    listView.Refresh();
-                                }
-                            });
+                                    try
+                                    {
+                                        if (is_icon_new)
+                                        {
+                                            if (!imageList.Images.ContainsKey(icon_path))
+                                            {
+                                                imageList.Images.Add(icon_path, icon);
+                                                _ = imageList.Handle;  // Ensure native HIMAGELIST has independent copy
+                                            }
+                                            icon?.Dispose();  // Safe: managed HBITMAP freed, imageList already has copy
+                                            icon_idx = imageList.Images.IndexOfKey(icon_path);
+                                            LoadedIcons.TryAdd(icon_path, icon_idx);
+                                        }
+                                        li.ImageIndex = icon_idx;
+                                    }
+                                    // Ignore any errors during icon loading, it is purely aesthetical
+                                    catch { }
+
+                                    // Live-update listview, but throttle to conserve CPU since this is pretty expensive
+                                    if (st.ElapsedMilliseconds >= 200)
+                                    {
+                                        st.Restart();
+                                        listView.Refresh();
+                                    }
+                                });
+                            }
+                            catch
+                            {
+                                icon?.Dispose();
+                            }
                         }
                     }
                 }
-                listView.BeginInvoke((MethodInvoker)delegate { if (!listView.IsDisposed) listView.Refresh(); });
+                try
+                {
+                    if (!listView.IsDisposed && listView.IsHandleCreated)
+                        listView.BeginInvoke((MethodInvoker)delegate { if (!listView.IsDisposed) listView.Refresh(); });
+                }
+                catch { }
             });
         }
 

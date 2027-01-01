@@ -23,6 +23,8 @@ namespace pylorak.TinyWall
         private enum FilterWeights : ulong
         {
             Blocklist = 9000000,
+            PolicyKeepRdpPermit = 8600000,
+            PolicyHardBlock = 8500000,
             RawSocketPermit = 8000000,
             RawSocketBlock = 7000000,
             ScheduledBlock = 6500000,
@@ -31,6 +33,7 @@ namespace pylorak.TinyWall
             UserBlock = 6000000,
             UserPermit = 5000000,
             LanPermit = 4500000,
+            PolicyConditionalBlock = 4200000,
             DefaultPermit = 4000000,
             DefaultBlock = 3000000,
         }
@@ -105,6 +108,7 @@ namespace pylorak.TinyWall
         private HashSet<IpAddrMask> GatewayAddresses = new();
         private HashSet<IpAddrMask> DnsAddresses = new();
         private readonly FilterConditionList LocalSubnetFilterConditions = new();
+        private readonly FilterConditionList NotLocalSubnetFilterConditions = new();
         private readonly FilterConditionList GatewayFilterConditions = new();
         private readonly FilterConditionList DnsFilterConditions = new();
 
@@ -284,6 +288,66 @@ namespace pylorak.TinyWall
 
                     AddLanDirectionRule(rules, lanRule, RuleDirection.In, lanRule.InboundAction, lanRule.InboundPorts);
                     AddLanDirectionRule(rules, lanRule, RuleDirection.Out, lanRule.OutboundAction, lanRule.OutboundPorts);
+                }
+            }
+
+            if ((VisibleState.Mode != FirewallMode.Disabled) && (VisibleState.Mode != FirewallMode.WindowsFirewall) && (VisibleState.Mode != FirewallMode.BlockAll))
+            {
+                var prof = ActiveConfig.Service.ActiveProfile;
+                if (prof.BlockLanInboundKeepRdp)
+                {
+                    rules.Add(new RuleDef(ModeId, FilterGroup.DefaultAction, "Block LAN Inbound (Keep RDP)", GlobalSubject.Instance, RuleAction.Block, RuleDirection.In, Protocol.Any, (ulong)FilterWeights.PolicyHardBlock)
+                    {
+                        RemoteAddresses = RuleDef.LOCALSUBNET_ID
+                    });
+                    rules.Add(new RuleDef(ModeId, FilterGroup.DefaultAction, "Keep RDP 3389 Inbound (LAN)", GlobalSubject.Instance, RuleAction.Allow, RuleDirection.In, Protocol.TcpUdp, (ulong)FilterWeights.PolicyKeepRdpPermit)
+                    {
+                        LocalPorts = "3389",
+                        RemoteAddresses = RuleDef.LOCALSUBNET_ID
+                    });
+                }
+
+                if (prof.BlockInternetInboundKeepRdp)
+                {
+                    rules.Add(new RuleDef(ModeId, FilterGroup.DefaultAction, "Block Internet Inbound (Keep RDP)", GlobalSubject.Instance, RuleAction.Block, RuleDirection.In, Protocol.Any, (ulong)FilterWeights.PolicyHardBlock)
+                    {
+                        RemoteAddresses = RuleDef.NOT_LOCALSUBNET_ID
+                    });
+                    rules.Add(new RuleDef(ModeId, FilterGroup.DefaultAction, "Keep RDP 3389 Inbound (Internet)", GlobalSubject.Instance, RuleAction.Allow, RuleDirection.In, Protocol.TcpUdp, (ulong)FilterWeights.PolicyKeepRdpPermit)
+                    {
+                        LocalPorts = "3389",
+                        RemoteAddresses = RuleDef.NOT_LOCALSUBNET_ID
+                    });
+                }
+
+                if (prof.LanOutboundBlockPolicy == OutboundBlockScopePolicy.BlockStrict)
+                {
+                    rules.Add(new RuleDef(ModeId, FilterGroup.DefaultAction, "Block LAN Outbound (Strict)", GlobalSubject.Instance, RuleAction.Block, RuleDirection.Out, Protocol.Any, (ulong)FilterWeights.PolicyHardBlock)
+                    {
+                        RemoteAddresses = RuleDef.LOCALSUBNET_ID
+                    });
+                }
+                else if (prof.LanOutboundBlockPolicy == OutboundBlockScopePolicy.BlockWithExceptions)
+                {
+                    rules.Add(new RuleDef(ModeId, FilterGroup.DefaultAction, "Block LAN Outbound (With Rule Exceptions)", GlobalSubject.Instance, RuleAction.Block, RuleDirection.Out, Protocol.Any, (ulong)FilterWeights.PolicyConditionalBlock)
+                    {
+                        RemoteAddresses = RuleDef.LOCALSUBNET_ID
+                    });
+                }
+
+                if (prof.InternetOutboundBlockPolicy == OutboundBlockScopePolicy.BlockStrict)
+                {
+                    rules.Add(new RuleDef(ModeId, FilterGroup.DefaultAction, "Block Internet Outbound (Strict)", GlobalSubject.Instance, RuleAction.Block, RuleDirection.Out, Protocol.Any, (ulong)FilterWeights.PolicyHardBlock)
+                    {
+                        RemoteAddresses = RuleDef.NOT_LOCALSUBNET_ID
+                    });
+                }
+                else if (prof.InternetOutboundBlockPolicy == OutboundBlockScopePolicy.BlockWithExceptions)
+                {
+                    rules.Add(new RuleDef(ModeId, FilterGroup.DefaultAction, "Block Internet Outbound (With Rule Exceptions)", GlobalSubject.Instance, RuleAction.Block, RuleDirection.Out, Protocol.Any, (ulong)FilterWeights.PolicyConditionalBlock)
+                    {
+                        RemoteAddresses = RuleDef.NOT_LOCALSUBNET_ID
+                    });
                 }
             }
         }
@@ -766,6 +830,11 @@ namespace pylorak.TinyWall
                         if (ipStr.Equals(RuleDef.LOCALSUBNET_ID, StringComparison.Ordinal))
                         {
                             foreach (var filter in LocalSubnetFilterConditions)
+                                validAddressFound |= addCommonIpFilterCondition((IpFilterCondition)filter, conditions);
+                        }
+                        else if (ipStr.Equals(RuleDef.NOT_LOCALSUBNET_ID, StringComparison.Ordinal))
+                        {
+                            foreach (var filter in NotLocalSubnetFilterConditions)
                                 validAddressFound |= addCommonIpFilterCondition((IpFilterCondition)filter, conditions);
                         }
                         else if (ipStr.Equals("DefaultGateway", StringComparison.Ordinal))
@@ -2013,11 +2082,18 @@ namespace pylorak.TinyWall
                 DnsAddresses = newDnsAddresses;
 
                 LocalSubnetFilterConditions.Clear();
+                NotLocalSubnetFilterConditions.Clear();
                 GatewayFilterConditions.Clear();
                 DnsFilterConditions.Clear();
 
                 foreach (var addr in LocalSubnetAddreses)
+                {
                     LocalSubnetFilterConditions.Add(new IpFilterCondition(addr.Address, (byte)addr.PrefixLen, RemoteOrLocal.Remote));
+                    NotLocalSubnetFilterConditions.Add(new IpFilterCondition(addr.Address, (byte)addr.PrefixLen, RemoteOrLocal.Remote)
+                    {
+                        MatchType = FieldMatchType.FWP_MATCH_NOT_EQUAL
+                    });
+                }
                 foreach (var addr in GatewayAddresses)
                     GatewayFilterConditions.Add(new IpFilterCondition(addr.Address, (byte)addr.PrefixLen, RemoteOrLocal.Remote));
                 foreach (var addr in DnsAddresses)
@@ -2629,6 +2705,7 @@ namespace pylorak.TinyWall
 
             RuleReloadEventMerger.Dispose();
             LocalSubnetFilterConditions.Dispose();
+            NotLocalSubnetFilterConditions.Dispose();
             GatewayFilterConditions.Dispose();
             DnsFilterConditions.Dispose();
             LogWatcher.Dispose();

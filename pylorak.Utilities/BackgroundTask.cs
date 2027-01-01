@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -21,15 +21,18 @@ namespace pylorak.Utilities
         {
             try
             {
-                CancellationSource.Cancel();
+                try { CancellationSource.Cancel(); } catch (ObjectDisposedException) { }
                 UserTask?.GetAwaiter().GetResult();
             }
             catch (OperationCanceledException)
             { }
+            catch (ObjectDisposedException)
+            { }
             finally
             {
                 UserTask?.Dispose();
-                CancellationSource.Dispose();
+                UserTask = null;
+                try { CancellationSource.Dispose(); } catch { }
             }
 
             if (rearm)

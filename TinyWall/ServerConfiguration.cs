@@ -24,6 +24,13 @@ namespace pylorak.TinyWall
         Ips = 1
     }
 
+    public enum OutboundBlockScopePolicy
+    {
+        Default = 0,
+        BlockWithExceptions = 1,
+        BlockStrict = 2
+    }
+
     [DataContract(Namespace = "TinyWall")]
     public sealed class BlocklistSubscription : ISerializable<BlocklistSubscription>
     {
@@ -105,6 +112,18 @@ namespace pylorak.TinyWall
 
         [DataMember(EmitDefaultValue = false)]
         public bool DisplayOffBlock { get; set; } = false;
+
+        [DataMember(EmitDefaultValue = false)]
+        public bool BlockLanInboundKeepRdp { get; set; } = false;
+
+        [DataMember(EmitDefaultValue = false)]
+        public bool BlockInternetInboundKeepRdp { get; set; } = false;
+
+        [DataMember(EmitDefaultValue = false)]
+        public OutboundBlockScopePolicy LanOutboundBlockPolicy { get; set; } = OutboundBlockScopePolicy.Default;
+
+        [DataMember(EmitDefaultValue = false)]
+        public OutboundBlockScopePolicy InternetOutboundBlockPolicy { get; set; } = OutboundBlockScopePolicy.Default;
 
         public ServerProfileConfiguration()
         { }

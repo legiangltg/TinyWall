@@ -192,10 +192,38 @@ namespace pylorak.TinyWall
                 }
             }
 
-            // 5. Global AllowLocalSubnet (4,000,000)
+            // 5. Global AllowLocalSubnet (4,000,000) & Directional LAN/Internet policies
             if (profile.AllowLocalSubnet && q.IsLocalNetwork)
             {
                 matches.Add((4000000, true, Utils.T("Global LAN Setting: AllowLocalSubnet [Weight: 4,000,000]", "Mở khóa mạng LAN toàn cục (AllowLocalSubnet) [Trọng số: 4,000,000]"), null, null, null, 2));
+            }
+
+            bool isRdpInbound = q.IsInbound && (q.LocalPort == 3389) && ((q.Protocol == Protocol.TCP) || (q.Protocol == Protocol.UDP) || (q.Protocol == Protocol.TcpUdp));
+            if (profile.BlockLanInboundKeepRdp && q.IsInbound && q.IsLocalNetwork)
+            {
+                matches.Add((8500000, false, Utils.T("Policy: Block LAN Inbound (Keep RDP) [Weight: 8,500,000]", "Chính sách: Chặn LAN chiều Vào (giữ RDP) [Trọng số: 8,500,000]"), null, null, null, 10));
+                if (isRdpInbound)
+                    matches.Add((8600000, true, Utils.T("Policy: Keep RDP 3389 Inbound (LAN) [Weight: 8,600,000]", "Chính sách: Giữ cổng RDP 3389 chiều Vào (LAN) [Trọng số: 8,600,000]"), null, null, null, 10));
+            }
+            if (profile.BlockInternetInboundKeepRdp && q.IsInbound && !q.IsLocalNetwork)
+            {
+                matches.Add((8500000, false, Utils.T("Policy: Block Internet Inbound (Keep RDP) [Weight: 8,500,000]", "Chính sách: Chặn Internet chiều Vào (giữ RDP) [Trọng số: 8,500,000]"), null, null, null, 10));
+                if (isRdpInbound)
+                    matches.Add((8600000, true, Utils.T("Policy: Keep RDP 3389 Inbound (Internet) [Weight: 8,600,000]", "Chính sách: Giữ cổng RDP 3389 chiều Vào (Internet) [Trọng số: 8,600,000]"), null, null, null, 10));
+            }
+            if (!q.IsInbound && q.IsLocalNetwork)
+            {
+                if (profile.LanOutboundBlockPolicy == OutboundBlockScopePolicy.BlockStrict)
+                    matches.Add((8500000, false, Utils.T("Policy: Block LAN Outbound (Strict) [Weight: 8,500,000]", "Chính sách: Chặn LAN chiều Ra (chặn hết) [Trọng số: 8,500,000]"), null, null, null, 11));
+                else if (profile.LanOutboundBlockPolicy == OutboundBlockScopePolicy.BlockWithExceptions)
+                    matches.Add((4200000, false, Utils.T("Policy: Block LAN Outbound (With Rule Exceptions) [Weight: 4,200,000]", "Chính sách: Chặn LAN chiều Ra (có ngoại lệ rule) [Trọng số: 4,200,000]"), null, null, null, 11));
+            }
+            if (!q.IsInbound && !q.IsLocalNetwork)
+            {
+                if (profile.InternetOutboundBlockPolicy == OutboundBlockScopePolicy.BlockStrict)
+                    matches.Add((8500000, false, Utils.T("Policy: Block Internet Outbound (Strict) [Weight: 8,500,000]", "Chính sách: Chặn Internet chiều Ra (chặn hết) [Trọng số: 8,500,000]"), null, null, null, 11));
+                else if (profile.InternetOutboundBlockPolicy == OutboundBlockScopePolicy.BlockWithExceptions)
+                    matches.Add((4200000, false, Utils.T("Policy: Block Internet Outbound (With Rule Exceptions) [Weight: 4,200,000]", "Chính sách: Chặn Internet chiều Ra (có ngoại lệ rule) [Trọng số: 4,200,000]"), null, null, null, 11));
             }
 
             // 6. Mode default permit / block

@@ -16,15 +16,58 @@ namespace pylorak.TinyWall
 {
     internal sealed class BlockedManagerForm : Form
     {
+        internal const int NAV_APPS = 0;
+        internal const int NAV_PORTS = 1;
+        internal const int NAV_IPS = 2;
+        internal const int NAV_DOMAINS = 3;
+        internal const int NAV_INTERFACES = 4;
+        internal const int NAV_KERNEL = 5;
+        internal const int NAV_INBOUND = 10;
+        internal const int NAV_OUTBOUND = 11;
+        internal const int NAV_OVERVIEW = 12;
+
+        private sealed class DirectionalRuleTag
+        {
+            public string Kind { get; set; } = string.Empty;
+            public Guid Id { get; set; }
+            public int RuleIndex { get; set; } = -1;
+            public string Token { get; set; } = string.Empty;
+            public string? AppPath { get; set; }
+            public string? RemoteIp { get; set; }
+            public int Port { get; set; }
+            public Protocol Protocol { get; set; } = Protocol.TCP;
+        }
+
         private readonly TinyWallController Controller;
         private readonly DarkModeCS? DarkMode;
         private readonly bool IsDark;
 
-        private readonly TabControl tabs;
+        private readonly TreeView navTree;
+        private readonly TreeNode nodeInbound;
+        private readonly TreeNode nodeOutbound;
+        private readonly TreeNode nodeDom;
+        private readonly TreeNode nodeIfaces;
+        private readonly TreeNode nodeKernel;
+        private readonly Dictionary<int, Panel> ViewPanels = new();
+        private readonly Panel pnlViewHost;
+        private readonly TableLayoutPanel topFilterBar;
+        private readonly FlowLayoutPanel pnlLegend;
+        private Control? legendWhitelistBox;
+        private Control? legendWhitelistLbl;
+        private readonly Label lblDirTop;
         private readonly TextBox txtSearch;
         private readonly ComboBox cmbStatusFilter;
         private readonly ComboBox cmbDirectionFilter;
         private readonly Dictionary<ListViewItem, int> ItemDirectionMask = new();
+
+        private CheckBox? chkMgrLanInRdp;
+        private CheckBox? chkMgrInetInRdp;
+        private ComboBox? cmbMgrLanOut;
+        private ComboBox? cmbMgrInetOut;
+        private bool suppressPolicyEvents;
+
+        private readonly ListView listInbound;
+        private readonly ListView listOutbound;
         private readonly ListView listApps;
         private readonly ListView listPorts;
         private readonly ListView listIps;
@@ -34,12 +77,15 @@ namespace pylorak.TinyWall
         private readonly ListView listKernel;
         private readonly TextBox txtRawPermits;
 
+        private List<ListViewItem> RawInboundItems = new();
+        private List<ListViewItem> RawOutboundItems = new();
         private List<ListViewItem> RawAppItems = new();
         private List<ListViewItem> RawPortItems = new();
         private List<ListViewItem> RawIpItems = new();
         private List<ListViewItem> RawInterfaceItems = new();
         private List<ListViewItem> RawKernelItems = new();
 
+        private int ActiveNavId;
         private string HostsRawText = string.Empty;
         private bool HostsLoaded;
         private List<(int LineIndex, string TargetIp, string Domain)> AllDomainEntries = new();
@@ -47,17 +93,41 @@ namespace pylorak.TinyWall
         private int DomainSortColumn = -1;
         private bool DomainSortAscending = true;
 
-        internal BlockedManagerForm(TinyWallController controller, int initialTabIndex = 0)
+        internal BlockedManagerForm(TinyWallController controller, int initialTabIndex = NAV_INBOUND)
         {
             Controller = controller;
             IsDark = Utils.IsDarkModeActive(ActiveConfig.Controller);
 
-            this.Text = Utils.T("Rules & Block Manager - TinyWall", "Quản lý Quy tắc & Chặn - TinyWall");
+            this.Text = Utils.T("Windows Firewall-Style Rules Manager (Inbound / Outbound) - TinyWall", "Quản lý Tường lửa (Inbound Rules / Outbound Rules) - TinyWall");
             this.Icon = Resources.Icons.firewall;
             this.StartPosition = FormStartPosition.CenterParent;
-            this.ClientSize = new Size(980, 595);
-            this.MinimumSize = new Size(820, 470);
+            this.ClientSize = new Size(1120, 640);
+            this.MinimumSize = new Size(900, 500);
             Utils.SetRightToLeft(this);
+
+            // Left Windows Firewall style navigation pane
+            navTree = new TreeView
+            {
+                Dock = DockStyle.Fill,
+                FullRowSelect = true,
+                HideSelection = false,
+                ShowLines = true,
+                ItemHeight = 24,
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            nodeInbound = new TreeNode(Utils.T("⬇ Inbound Rules", "⬇ Inbound Rules (Chiều Vào)")) { Tag = NAV_INBOUND };
+            nodeOutbound = new TreeNode(Utils.T("⬆ Outbound Rules", "⬆ Outbound Rules (Chiều Ra)")) { Tag = NAV_OUTBOUND };
+            nodeDom = new TreeNode(Utils.T("Domains & Hosts", "Tên miền / Blocklists")) { Tag = NAV_DOMAINS };
+            nodeIfaces = new TreeNode(Utils.T("Network Interfaces", "Card mạng")) { Tag = NAV_INTERFACES };
+            nodeKernel = new TreeNode(Utils.T("Kernel Socket Flags", "Cờ Socket Kernel")) { Tag = NAV_KERNEL };
+            navTree.Nodes.AddRange(new TreeNode[] { nodeInbound, nodeOutbound, nodeDom, nodeIfaces, nodeKernel });
+            navTree.AfterSelect += (_, e) =>
+            {
+                if (e.Node?.Tag is int navId)
+                    SwitchNavView(navId);
+            };
+
+            pnlViewHost = new Panel { Dock = DockStyle.Fill };
 
             var lblSearchTop = new Label
             {
@@ -96,7 +166,7 @@ namespace pylorak.TinyWall
             cmbStatusFilter.SelectedIndex = 0;
             cmbStatusFilter.SelectedIndexChanged += (_, _) => ApplyFiltersToAllTabs();
 
-            var lblDirTop = new Label
+            lblDirTop = new Label
             {
                 Text = Utils.T("Direction:", "Chiều:"),
                 AutoSize = true,
@@ -133,7 +203,7 @@ namespace pylorak.TinyWall
                 cmbDirectionFilter.SelectedIndex = 0;
             };
 
-            var topFilterBar = new TableLayoutPanel
+            topFilterBar = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
@@ -156,15 +226,18 @@ namespace pylorak.TinyWall
             topFilterBar.Controls.Add(cmbStatusFilter, 5, 0);
             topFilterBar.Controls.Add(btnClearFilter, 6, 0);
 
-            tabs = new TabControl
-            {
-                Dock = DockStyle.Fill
-            };
+            // =====================================================
+            // Views: Inbound Rules & Outbound Rules (Windows Firewall)
+            // =====================================================
+            listInbound = BuildDirectionalListView(isInbound: true);
+            RegisterViewPanel(NAV_INBOUND, BuildDirectionalRulesPanel(RuleDirection.In, listInbound));
+
+            listOutbound = BuildDirectionalListView(isInbound: false);
+            RegisterViewPanel(NAV_OUTBOUND, BuildDirectionalRulesPanel(RuleDirection.Out, listOutbound));
 
             // =====================================================
             // Tab 1: Applications
             // =====================================================
-            var tabApps = new TabPage(Utils.T("Applications", "Ứng dụng"));
             listApps = CreateStyledListView();
             listApps.Columns.Add(Utils.T("Application / Service", "Ứng dụng / Dịch vụ"), 185);
             listApps.Columns.Add(Utils.T("⬇ Inbound (IN)", "⬇ Chiều Vào (IN)"), 145);
@@ -245,12 +318,12 @@ namespace pylorak.TinyWall
             };
             AttachContextMenu(listApps, ctxApps);
 
-            tabApps.Controls.Add(BuildStandardTabLayout(listApps, btnAppBlock, btnAppUnblock, btnAppCombined, btnAppToggle, btnAppEdit, btnAppDelete));
+            var pnlAppsView = BuildStandardTabLayout(listApps, btnAppBlock, btnAppUnblock, btnAppCombined, btnAppToggle, btnAppEdit, btnAppDelete);
+            RegisterViewPanel(NAV_APPS, pnlAppsView);
 
             // =====================================================
             // Tab 2: Ports
             // =====================================================
-            var tabPorts = new TabPage(Utils.T("Ports", "Port"));
             listPorts = CreateStyledListView();
             listPorts.Columns.Add(Utils.T("Port(s) / Range", "Cổng / Dải cổng"), 165);
             listPorts.Columns.Add(Utils.T("Protocol", "Giao thức"), 85);
@@ -324,12 +397,12 @@ namespace pylorak.TinyWall
             };
             AttachContextMenu(listPorts, ctxPorts);
 
-            tabPorts.Controls.Add(BuildStandardTabLayout(listPorts, btnPortBlock, btnPortAllow, btnPortToggleRule, btnPortToggleMalware, btnPortRemove));
+            var pnlPortsView = BuildStandardTabLayout(listPorts, btnPortBlock, btnPortAllow, btnPortToggleRule, btnPortToggleMalware, btnPortRemove);
+            RegisterViewPanel(NAV_PORTS, pnlPortsView);
 
             // =====================================================
             // Tab 3: IP / CIDR
             // =====================================================
-            var tabIps = new TabPage(Utils.T("IP / CIDR", "IP / CIDR"));
             listIps = CreateStyledListView();
             listIps.Columns.Add(Utils.T("IP / CIDR Subnet", "Địa chỉ IP / Dải CIDR"), 180);
             listIps.Columns.Add(Utils.T("⬇ Inbound (IN)", "⬇ Chiều Vào (IN)"), 120);
@@ -413,12 +486,12 @@ namespace pylorak.TinyWall
             };
             AttachContextMenu(listIps, ctxIps);
 
-            tabIps.Controls.Add(BuildStandardTabLayout(listIps, btnIpBlock, btnIpPortBlock, btnIpAllow, btnIpToggle, btnIpEdit, btnIpRemove));
+            var pnlIpsView = BuildStandardTabLayout(listIps, btnIpBlock, btnIpPortBlock, btnIpAllow, btnIpToggle, btnIpEdit, btnIpRemove);
+            RegisterViewPanel(NAV_IPS, pnlIpsView);
 
             // =====================================================
             // Tab 4: Domains
             // =====================================================
-            var tabDomains = new TabPage(Utils.T("Domains", "Tên miền"));
             lblDomainStats = new Label
             {
                 Dock = DockStyle.Fill,
@@ -494,12 +567,11 @@ namespace pylorak.TinyWall
             domTabLayout.Controls.Add(lblDomainStats, 0, 0);
             domTabLayout.Controls.Add(listDomains, 0, 1);
             domTabLayout.Controls.Add(BuildButtonStrip(btnDomBlock, btnDomUnblock, btnDomToggle, btnDomEditor), 0, 2);
-            tabDomains.Controls.Add(domTabLayout);
+            RegisterViewPanel(NAV_DOMAINS, domTabLayout);
 
             // =====================================================
             // Tab 5: Network Interfaces
             // =====================================================
-            var tabInterfaces = new TabPage(Utils.T("Network Interfaces", "Giao diện mạng"));
             listInterfaces = CreateStyledListView();
             listInterfaces.Columns.Add(Utils.T("Interface Name (Alias)", "Tên giao diện mạng"), 210);
             listInterfaces.Columns.Add(Utils.T("Description", "Mô tả card mạng"), 280);
@@ -536,12 +608,11 @@ namespace pylorak.TinyWall
             };
             AttachContextMenu(listInterfaces, ctxInterfaces);
 
-            tabInterfaces.Controls.Add(BuildStandardTabLayout(listInterfaces, btnIfBlock, btnIfUnblock));
+            RegisterViewPanel(NAV_INTERFACES, BuildStandardTabLayout(listInterfaces, btnIfBlock, btnIfUnblock));
 
             // =====================================================
             // Tab 6: Kernel Socket Flags
             // =====================================================
-            var tabKernel = new TabPage(Utils.T("Kernel Socket Flags", "Cờ Socket & Kernel"));
             listKernel = CreateStyledListView();
             listKernel.Columns.Add(Utils.T("Kernel Protection / Flag", "Cơ chế / Cờ tầng Kernel"), 205);
             listKernel.Columns.Add(Utils.T("WFP Layer", "Tầng WFP"), 220);
@@ -607,14 +678,10 @@ namespace pylorak.TinyWall
             kernelTabLayout.Controls.Add(lblRawPermits, 0, 1);
             kernelTabLayout.Controls.Add(txtRawPermits, 0, 2);
             kernelTabLayout.Controls.Add(BuildButtonStrip(btnKernelBlock, btnKernelUnblock), 0, 3);
-            tabKernel.Controls.Add(kernelTabLayout);
+            RegisterViewPanel(NAV_KERNEL, kernelTabLayout);
 
-            tabs.TabPages.AddRange(new TabPage[] { tabApps, tabPorts, tabIps, tabDomains, tabInterfaces, tabKernel });
-            if ((initialTabIndex >= 0) && (initialTabIndex < tabs.TabPages.Count))
-                tabs.SelectedIndex = initialTabIndex;
-
-            // Color legend strip at bottom left
-            var pnlLegend = new FlowLayoutPanel
+            // Color legend strip at bottom left (context-aware per view)
+            pnlLegend = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
@@ -623,7 +690,7 @@ namespace pylorak.TinyWall
                 Padding = new Padding(0)
             };
 
-            void AddLegend(Func<Color> getSwatchColor, string text)
+            (Panel Box, Label TextLabel) AddLegend(Func<Color> getSwatchColor, string text)
             {
                 var box = new Panel { Size = new Size(12, 12), Margin = new Padding(0, 4, 5, 0) };
                 box.Paint += (_, pe) =>
@@ -636,10 +703,13 @@ namespace pylorak.TinyWall
                 var lbl = new Label { Text = text, AutoSize = true, Margin = new Padding(0, 2, 16, 0) };
                 pnlLegend.Controls.Add(box);
                 pnlLegend.Controls.Add(lbl);
+                return (box, lbl);
             }
 
             AddLegend(() => BlockedBgColor, Utils.T("Red: Blocked", "Màu đỏ: Đang chặn"));
-            AddLegend(() => listApps.BackColor, Utils.T("No color: Whitelist / Allowed", "Không màu: Whitelist / Cho phép"));
+            var wlItem = AddLegend(() => listApps.BackColor, Utils.T("No color: Whitelist / Allowed", "Không màu: Whitelist / Cho phép"));
+            legendWhitelistBox = wlItem.Box;
+            legendWhitelistLbl = wlItem.TextLabel;
             AddLegend(() => DisabledBgColor, Utils.T("Gray/Dark: Disabled", "Màu xám: Đang tắt"));
 
             var btnAuditRules = new Button
@@ -737,19 +807,46 @@ namespace pylorak.TinyWall
             bottomBar.Controls.Add(btnRefresh, 6, 0);
             bottomBar.Controls.Add(btnClose, 7, 0);
 
+            var rightWorkspace = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(8, 8, 8, 4),
+                ColumnCount = 1,
+                RowCount = 2
+            };
+            rightWorkspace.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            rightWorkspace.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            rightWorkspace.Controls.Add(topFilterBar, 0, 0);
+            rightWorkspace.Controls.Add(pnlViewHost, 0, 1);
+
+            var split = new SplitContainer
+            {
+                Size = new Size(1080, 520),
+                Dock = DockStyle.Fill,
+                FixedPanel = FixedPanel.Panel1,
+                Panel1MinSize = 235,
+                SplitterDistance = 285
+            };
+            split.Panel1.Padding = new Padding(8, 8, 0, 4);
+            split.Panel1.Controls.Add(navTree);
+            split.Panel2.Controls.Add(rightWorkspace);
+            this.Load += (_, _) =>
+            {
+                if (split.Width > 400)
+                    split.SplitterDistance = 285;
+            };
+
             var mainLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(12),
+                Padding = new Padding(4, 4, 8, 8),
                 ColumnCount = 1,
-                RowCount = 3
+                RowCount = 2
             };
-            mainLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             mainLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             mainLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            mainLayout.Controls.Add(topFilterBar, 0, 0);
-            mainLayout.Controls.Add(tabs, 0, 1);
-            mainLayout.Controls.Add(bottomBar, 0, 2);
+            mainLayout.Controls.Add(split, 0, 0);
+            mainLayout.Controls.Add(bottomBar, 0, 1);
 
             this.CancelButton = btnClose;
             this.Controls.Add(mainLayout);
@@ -757,6 +854,8 @@ namespace pylorak.TinyWall
             if (IsDark)
             {
                 DarkMode = new DarkModeCS(this, false) { ColorMode = DarkModeCS.DisplayMode.DarkMode };
+                _ = new WmPaintFilter(listInbound);
+                _ = new WmPaintFilter(listOutbound);
                 _ = new WmPaintFilter(listApps);
                 _ = new WmPaintFilter(listPorts);
                 _ = new WmPaintFilter(listIps);
@@ -766,6 +865,7 @@ namespace pylorak.TinyWall
             }
 
             ReloadAll();
+            SelectNavNode(initialTabIndex);
         }
 
         private ListView CreateStyledListView()
@@ -792,11 +892,12 @@ namespace pylorak.TinyWall
 
             var old = lv.ListViewItemSorter as SmartListViewColumnComparer;
             bool asc = (old != null) && (old.Column == e.Column) ? !old.Ascending : true;
+            bool isDirView = ReferenceEquals(lv, listInbound) || ReferenceEquals(lv, listOutbound);
             lv.ListViewItemSorter = new SmartListViewColumnComparer(
                 e.Column,
                 asc,
-                numericPorts: ReferenceEquals(lv, listPorts) && (e.Column == 0),
-                ipOrCidr: ReferenceEquals(lv, listIps) && (e.Column == 0));
+                numericPorts: (ReferenceEquals(lv, listPorts) && (e.Column == 0)) || (isDirView && (e.Column == 4)),
+                ipOrCidr: (ReferenceEquals(lv, listIps) && (e.Column == 0)) || (isDirView && (e.Column == 5)));
             lv.Sort();
             UpdateSortHeaderIndicator(lv, e.Column, asc);
         }
@@ -969,12 +1070,15 @@ namespace pylorak.TinyWall
                 ActiveConfig.Service = srvCfg;
 
             ItemDirectionMask.Clear();
+            LoadDirectionalRulesTab(isInbound: true, listInbound, RawInboundItems);
+            LoadDirectionalRulesTab(isInbound: false, listOutbound, RawOutboundItems);
             LoadAppsTab();
             LoadPortsTab();
             LoadIpsTab();
             LoadDomainsTab();
             LoadInterfacesTab();
             LoadKernelTab();
+            LoadOverviewView();
         }
 
         private void PopulateFilteredListView(ListView lv, List<ListViewItem> rawItems)
@@ -1036,12 +1140,856 @@ namespace pylorak.TinyWall
 
         private void ApplyFiltersToAllTabs()
         {
+            PopulateFilteredListView(listInbound, RawInboundItems);
+            PopulateFilteredListView(listOutbound, RawOutboundItems);
             PopulateFilteredListView(listApps, RawAppItems);
             PopulateFilteredListView(listPorts, RawPortItems);
             PopulateFilteredListView(listIps, RawIpItems);
             FilterDomains();
             PopulateFilteredListView(listInterfaces, RawInterfaceItems);
             PopulateFilteredListView(listKernel, RawKernelItems);
+        }
+
+        // =====================================================
+        // Windows Firewall-style Navigation & Directional Views
+        // =====================================================
+        private void RegisterViewPanel(int navId, Panel panel)
+        {
+            panel.Dock = DockStyle.Fill;
+            panel.Visible = false;
+            ViewPanels[navId] = panel;
+            pnlViewHost.Controls.Add(panel);
+        }
+
+        private void SelectNavNode(int navId)
+        {
+            int mapped = ((navId == NAV_APPS) || (navId == NAV_PORTS) || (navId == NAV_IPS) || (navId == NAV_OVERVIEW))
+                ? NAV_INBOUND
+                : navId;
+
+            TreeNode? FindNode(TreeNodeCollection nodes)
+            {
+                foreach (TreeNode n in nodes)
+                {
+                    if ((n.Tag is int id) && (id == mapped))
+                        return n;
+                    var child = FindNode(n.Nodes);
+                    if (child != null)
+                        return child;
+                }
+                return null;
+            }
+
+            TreeNode? target = FindNode(navTree.Nodes) ?? nodeInbound;
+            if (navTree.SelectedNode != target)
+                navTree.SelectedNode = target;
+            else
+                SwitchNavView(mapped);
+        }
+
+        private void SwitchNavView(int navId)
+        {
+            ActiveNavId = navId;
+            foreach (var kv in ViewPanels)
+                kv.Value.Visible = (kv.Key == navId);
+
+            bool isDirectional = (navId == NAV_INBOUND) || (navId == NAV_OUTBOUND);
+            topFilterBar.Visible = true;
+            lblDirTop.Visible = !isDirectional;
+            cmbDirectionFilter.Visible = !isDirectional;
+
+            bool showWhitelist = (navId != NAV_DOMAINS);
+            if (legendWhitelistBox != null) legendWhitelistBox.Visible = showWhitelist;
+            if (legendWhitelistLbl != null) legendWhitelistLbl.Visible = showWhitelist;
+        }
+
+        private ListView BuildDirectionalListView(bool isInbound)
+        {
+            var lv = CreateStyledListView();
+            lv.Columns.Add(Utils.T("Name / Target", "Tên / Đối tượng"), 215);
+            lv.Columns.Add(Utils.T("Action", "Hành động"), 92);
+            lv.Columns.Add(Utils.T("Type", "Loại"), 95);
+            lv.Columns.Add(Utils.T("Protocol", "Giao thức"), 82);
+            lv.Columns.Add(isInbound ? Utils.T("Local Port (In)", "Cổng mở (In)") : Utils.T("Remote Port (Out)", "Cổng đích (Out)"), 112);
+            lv.Columns.Add(Utils.T("Remote IP / Scope", "IP / Phạm vi"), 145);
+            lv.Columns.Add(Utils.T("Status", "Trạng thái"), 95);
+            lv.Columns.Add(Utils.T("Details / Path", "Chi tiết / Đường dẫn"), 210);
+            lv.DoubleClick += (_, _) => EditDirectionalRule(lv);
+            lv.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode == Keys.Delete)
+                {
+                    DeleteDirectionalRules(lv, isInbound ? RuleDirection.In : RuleDirection.Out);
+                    e.Handled = true;
+                }
+            };
+            return lv;
+        }
+
+        private Panel BuildDirectionalRulesPanel(RuleDirection dir, ListView lv)
+        {
+            bool isIn = (dir == RuleDirection.In);
+            Color hdrColor = isIn ? Color.FromArgb(24, 96, 156) : Color.FromArgb(46, 114, 68);
+            var hdr = new Panel { Dock = DockStyle.Fill, Height = 30, BackColor = hdrColor, Margin = new Padding(0, 0, 0, 6) };
+            var lblHdr = new Label
+            {
+                Dock = DockStyle.Fill,
+                ForeColor = Color.White,
+                BackColor = hdrColor,
+                Padding = new Padding(10, 0, 10, 0),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font(this.Font, FontStyle.Bold),
+                Text = isIn
+                    ? Utils.T("⬇ INBOUND RULES — Controls external connections entering this PC", "⬇ INBOUND RULES (CHIỀU VÀO) — Kiểm soát kết nối từ bên ngoài vào máy này")
+                    : Utils.T("⬆ OUTBOUND RULES — Controls applications & traffic leaving this PC", "⬆ OUTBOUND RULES (CHIỀU RA) — Kiểm soát ứng dụng & lưu lượng từ máy này đi ra")
+            };
+            hdr.Controls.Add(lblHdr);
+
+            var btnNew = CreateTabButton(isIn ? Utils.T("+ New Inbound Rule...", "+ Tạo Inbound Rule...") : Utils.T("+ New Outbound Rule...", "+ Tạo Outbound Rule..."), 165);
+            btnNew.Image = GlobalInstances.AddBtnIcon;
+            btnNew.TextImageRelation = TextImageRelation.ImageBeforeText;
+            btnNew.Click += (_, _) => CreateNewDirectionalRule(dir);
+
+            var btnToggle = CreateTabButton(Utils.T("Enable / Disable", "Bật / Tắt"), 118);
+            btnToggle.Click += (_, _) => ToggleDirectionalRules(lv);
+
+            var btnEdit = CreateTabButton(Utils.T("Properties...", "Sửa quy tắc..."), 118);
+            btnEdit.Image = GlobalInstances.ModifyBtnIcon;
+            btnEdit.TextImageRelation = TextImageRelation.ImageBeforeText;
+            btnEdit.Click += (_, _) => EditDirectionalRule(lv);
+
+            var btnDelete = CreateTabButton(Utils.T("Delete", "Xóa quy tắc"), 110);
+            btnDelete.Image = GlobalInstances.RemoveBtnIcon;
+            btnDelete.TextImageRelation = TextImageRelation.ImageBeforeText;
+            btnDelete.Click += (_, _) => DeleteDirectionalRules(lv, dir);
+
+            var btnTest = CreateTabButton(Utils.T("Test Selected...", "Thử kết nối..."), 122);
+            btnTest.Click += (_, _) => TestSelectedDirectionalRule(lv, isIn);
+
+            var ctx = new ContextMenuStrip();
+            var mnuNew = new ToolStripMenuItem(isIn ? Utils.T("+ New Inbound Rule...", "+ Tạo Inbound Rule...") : Utils.T("+ New Outbound Rule...", "+ Tạo Outbound Rule..."), GlobalInstances.AddBtnIcon, (_, _) => CreateNewDirectionalRule(dir));
+            var mnuToggle = new ToolStripMenuItem(Utils.T("Enable / Disable Selected", "Bật / Tắt quy tắc chọn"), null, (_, _) => ToggleDirectionalRules(lv));
+            var mnuEdit = new ToolStripMenuItem(Utils.T("Properties (Edit)...", "Thuộc tính (Sửa)..."), GlobalInstances.ModifyBtnIcon, (_, _) => EditDirectionalRule(lv));
+            var mnuTest = new ToolStripMenuItem(Utils.T("Test in Rule Simulator...", "Kiểm tra trong Thử quy tắc..."), Resources.Icons.info, (_, _) => TestSelectedDirectionalRule(lv, isIn));
+            var mnuDel = new ToolStripMenuItem(isIn ? Utils.T("Delete from Inbound Rules", "Xóa khỏi Inbound Rules") : Utils.T("Delete from Outbound Rules", "Xóa khỏi Outbound Rules"), GlobalInstances.RemoveBtnIcon, (_, _) => DeleteDirectionalRules(lv, dir));
+            ctx.Items.AddRange(new ToolStripItem[]
+            {
+                mnuNew, new ToolStripSeparator(), mnuToggle, mnuEdit, mnuTest, mnuDel,
+                new ToolStripSeparator(), new ToolStripMenuItem(Utils.T("Refresh", "Làm mới"), null, (_, _) => ReloadAll())
+            });
+            ctx.Opening += (_, _) =>
+            {
+                int cnt = lv.SelectedItems.Count;
+                mnuToggle.Enabled = cnt > 0;
+                mnuEdit.Enabled = cnt == 1;
+                mnuTest.Enabled = cnt <= 1;
+                mnuDel.Enabled = cnt > 0;
+            };
+            AttachContextMenu(lv, ctx);
+
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(0),
+                ColumnCount = 1,
+                RowCount = 4
+            };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.Controls.Add(hdr, 0, 0);
+
+            var policyBar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                WrapContents = true,
+                Margin = new Padding(0, 0, 0, 6),
+                Padding = new Padding(2)
+            };
+
+            if (isIn)
+            {
+                chkMgrLanInRdp = new CheckBox
+                {
+                    Text = Utils.T("Block LAN Inbound (Keep RDP 3389)", "Chặn LAN chiều Vào (giữ RDP)"),
+                    AutoSize = true,
+                    Margin = new Padding(4, 3, 18, 2),
+                    UseVisualStyleBackColor = true
+                };
+                chkMgrLanInRdp.CheckedChanged += (_, _) =>
+                {
+                    if (!suppressPolicyEvents)
+                    {
+                        Controller.ApplyDirectionalScopePolicies(blockLanInKeepRdp: chkMgrLanInRdp.Checked);
+                        ReloadAll();
+                    }
+                };
+
+                chkMgrInetInRdp = new CheckBox
+                {
+                    Text = Utils.T("Block Internet Inbound (Keep RDP 3389)", "Chặn Internet chiều Vào (giữ RDP)"),
+                    AutoSize = true,
+                    Margin = new Padding(0, 3, 12, 2),
+                    UseVisualStyleBackColor = true
+                };
+                chkMgrInetInRdp.CheckedChanged += (_, _) =>
+                {
+                    if (!suppressPolicyEvents)
+                    {
+                        Controller.ApplyDirectionalScopePolicies(blockInetInKeepRdp: chkMgrInetInRdp.Checked);
+                        ReloadAll();
+                    }
+                };
+
+                policyBar.Controls.AddRange(new Control[] { chkMgrLanInRdp, chkMgrInetInRdp });
+            }
+            else
+            {
+                var lblLanO = new Label { Text = Utils.T("LAN Outbound:", "Chặn LAN chiều Ra:"), AutoSize = true, Margin = new Padding(2, 6, 4, 2) };
+                cmbMgrLanOut = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 2, 14, 2) };
+                cmbMgrLanOut.Items.AddRange(new object[]
+                {
+                    Utils.T("Off (Default rules)", "Tắt (Mặc định)"),
+                    Utils.T("With Rule Exceptions", "Có ngoại lệ (theo Rule)"),
+                    Utils.T("Strict (Block All)", "Chặn hết (không ngoại lệ)")
+                });
+                cmbMgrLanOut.SelectedIndexChanged += (_, _) =>
+                {
+                    if (!suppressPolicyEvents && (cmbMgrLanOut.SelectedIndex >= 0))
+                    {
+                        Controller.ApplyDirectionalScopePolicies(lanOut: (OutboundBlockScopePolicy)cmbMgrLanOut.SelectedIndex);
+                        ReloadAll();
+                    }
+                };
+
+                var lblInetO = new Label { Text = Utils.T("Internet Outbound:", "Chặn Internet chiều Ra:"), AutoSize = true, Margin = new Padding(2, 6, 4, 2) };
+                cmbMgrInetOut = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 2, 4, 2) };
+                cmbMgrInetOut.Items.AddRange(new object[]
+                {
+                    Utils.T("Off (Default rules)", "Tắt (Mặc định)"),
+                    Utils.T("With Rule Exceptions", "Có ngoại lệ (theo Rule)"),
+                    Utils.T("Strict (Block All)", "Chặn hết (không ngoại lệ)")
+                });
+                cmbMgrInetOut.SelectedIndexChanged += (_, _) =>
+                {
+                    if (!suppressPolicyEvents && (cmbMgrInetOut.SelectedIndex >= 0))
+                    {
+                        Controller.ApplyDirectionalScopePolicies(inetOut: (OutboundBlockScopePolicy)cmbInetOutOutSafe(cmbMgrInetOut.SelectedIndex));
+                        ReloadAll();
+                    }
+                };
+
+                policyBar.Controls.AddRange(new Control[] { lblLanO, cmbMgrLanOut, lblInetO, cmbMgrInetOut });
+            }
+
+            layout.Controls.Add(policyBar, 0, 1);
+            layout.Controls.Add(lv, 0, 2);
+            layout.Controls.Add(BuildButtonStrip(btnNew, btnToggle, btnEdit, btnDelete, btnTest), 0, 3);
+            return layout;
+        }
+
+        private static OutboundBlockScopePolicy cmbInetOutOutSafe(int idx) =>
+            Enum.IsDefined(typeof(OutboundBlockScopePolicy), idx) ? (OutboundBlockScopePolicy)idx : OutboundBlockScopePolicy.Default;
+
+        private void LoadOverviewView()
+        {
+            nodeInbound.Text = Utils.T($"⬇ Inbound Rules ({RawInboundItems.Count})", $"⬇ Inbound Rules ({RawInboundItems.Count})");
+            nodeOutbound.Text = Utils.T($"⬆ Outbound Rules ({RawOutboundItems.Count})", $"⬆ Outbound Rules ({RawOutboundItems.Count})");
+            nodeDom.Text = Utils.T($"Domains & Hosts ({AllDomainEntries.Count:N0})", $"Tên miền / Blocklists ({AllDomainEntries.Count:N0})");
+
+            int blockedIfCount = RawInterfaceItems.Count(li => li.BackColor == BlockedBgColor);
+            nodeIfaces.Text = blockedIfCount > 0
+                ? Utils.T($"Interfaces ({blockedIfCount}/{RawInterfaceItems.Count} blk)", $"Card mạng ({blockedIfCount}/{RawInterfaceItems.Count} chặn)")
+                : Utils.T($"Network Interfaces ({RawInterfaceItems.Count})", $"Card mạng ({RawInterfaceItems.Count})");
+
+            int activeKernelCount = RawKernelItems.Count(li => li.BackColor == BlockedBgColor || (li.SubItems.Count > 1 && li.SubItems[1].Text.IndexOf("ON", StringComparison.OrdinalIgnoreCase) >= 0) || (li.SubItems.Count > 1 && li.SubItems[1].Text.IndexOf("BẬT", StringComparison.OrdinalIgnoreCase) >= 0));
+            nodeKernel.Text = activeKernelCount > 0
+                ? Utils.T($"Kernel Flags ({activeKernelCount} active)", $"Cờ Socket Kernel ({activeKernelCount} bật)")
+                : Utils.T($"Kernel Socket Flags ({RawKernelItems.Count})", $"Cờ Socket Kernel ({RawKernelItems.Count})");
+        }
+
+        private void LoadDirectionalRulesTab(bool isInbound, ListView lv, List<ListViewItem> rawList)
+        {
+            rawList.Clear();
+            var profile = ActiveConfig.Service.ActiveProfile;
+
+            suppressPolicyEvents = true;
+            try
+            {
+                if (isInbound)
+                {
+                    if (chkMgrLanInRdp != null) chkMgrLanInRdp.Checked = profile.BlockLanInboundKeepRdp;
+                    if (chkMgrInetInRdp != null) chkMgrInetInRdp.Checked = profile.BlockInternetInboundKeepRdp;
+                }
+                else
+                {
+                    if (cmbMgrLanOut != null) cmbMgrLanOut.SelectedIndex = (int)profile.LanOutboundBlockPolicy;
+                    if (cmbMgrInetOut != null) cmbMgrInetOut.SelectedIndex = (int)profile.InternetOutboundBlockPolicy;
+                }
+            }
+            finally
+            {
+                suppressPolicyEvents = false;
+            }
+
+            static ListViewItem MakeRow(string name, bool isBlock, bool isEnabled, string type, string proto, string port, string remoteIp, string details, Color blkBg, Color disBg, DirectionalRuleTag tag)
+            {
+                var li = new ListViewItem(name) { Tag = tag };
+                if (!isEnabled)
+                    li.BackColor = disBg;
+                else if (isBlock)
+                    li.BackColor = blkBg;
+
+                li.SubItems.Add(isBlock ? Utils.T("✖ Block", "✖ Chặn") : Utils.T("✔ Allow", "✔ Cho phép"));
+                li.SubItems.Add(type);
+                li.SubItems.Add(proto);
+                li.SubItems.Add(string.IsNullOrWhiteSpace(port) ? "*" : port);
+                li.SubItems.Add(string.IsNullOrWhiteSpace(remoteIp) ? "*" : remoteIp);
+                li.SubItems.Add(!isEnabled
+                    ? Utils.T("Disabled", "Đang tắt")
+                    : (isBlock ? Utils.T("Blocked", "Đang chặn") : Utils.T("Enabled", "Đang bật")));
+                li.SubItems.Add(details);
+                return li;
+            }
+
+            // Show active LAN / Internet Scope Policies directly in the directional list
+            if (isInbound)
+            {
+                if (profile.BlockLanInboundKeepRdp)
+                {
+                    rawList.Add(MakeRow(Utils.T("Keep RDP (LAN Inbound)", "Giữ RDP 3389 (LAN Vào)"), false, true, "Scope Policy", "TCP & UDP", "3389", RuleDef.LOCALSUBNET_ID,
+                        Utils.T("Policy exception keeping RDP 3389 open from LAN", "Ngoại lệ giữ cổng Remote Desktop 3389 từ LAN"), BlockedBgColor, DisabledBgColor,
+                        new DirectionalRuleTag { Kind = "POLICY_LAN_IN_RDP", Port = 3389, RemoteIp = RuleDef.LOCALSUBNET_ID, Protocol = Protocol.TCP }));
+                    rawList.Add(MakeRow(Utils.T("Block LAN Inbound (All other)", "Chặn LAN chiều Vào (trừ RDP)"), true, true, "Scope Policy", "Any", "*", RuleDef.LOCALSUBNET_ID,
+                        Utils.T("Overrides LAN rules to block all non-RDP LAN Inbound traffic", "Chặn toàn bộ chiều Vào từ LAN ngoại trừ RDP 3389"), BlockedBgColor, DisabledBgColor,
+                        new DirectionalRuleTag { Kind = "POLICY_LAN_IN_RDP", RemoteIp = RuleDef.LOCALSUBNET_ID, Protocol = Protocol.Any }));
+                }
+                if (profile.BlockInternetInboundKeepRdp)
+                {
+                    rawList.Add(MakeRow(Utils.T("Keep RDP (Internet Inbound)", "Giữ RDP 3389 (Internet Vào)"), false, true, "Scope Policy", "TCP & UDP", "3389", RuleDef.NOT_LOCALSUBNET_ID,
+                        Utils.T("Policy exception keeping RDP 3389 open from Internet", "Ngoại lệ giữ cổng Remote Desktop 3389 từ Internet"), BlockedBgColor, DisabledBgColor,
+                        new DirectionalRuleTag { Kind = "POLICY_INET_IN_RDP", Port = 3389, RemoteIp = "8.8.8.8", Protocol = Protocol.TCP }));
+                    rawList.Add(MakeRow(Utils.T("Block Internet Inbound (All other)", "Chặn Internet chiều Vào (trừ RDP)"), true, true, "Scope Policy", "Any", "*", RuleDef.NOT_LOCALSUBNET_ID,
+                        Utils.T("Blocks all non-RDP Inbound traffic from Internet", "Chặn toàn bộ chiều Vào từ Internet ngoại trừ RDP 3389"), BlockedBgColor, DisabledBgColor,
+                        new DirectionalRuleTag { Kind = "POLICY_INET_IN_RDP", RemoteIp = "8.8.8.8", Protocol = Protocol.Any }));
+                }
+            }
+            else
+            {
+                if (profile.LanOutboundBlockPolicy != OutboundBlockScopePolicy.Default)
+                {
+                    bool strict = (profile.LanOutboundBlockPolicy == OutboundBlockScopePolicy.BlockStrict);
+                    rawList.Add(MakeRow(
+                        strict ? Utils.T("Block LAN Outbound (Strict)", "Chặn LAN chiều Ra (Chặn hết)") : Utils.T("Block LAN Outbound (Keep Rule Exceptions)", "Chặn LAN chiều Ra (có ngoại lệ Rule)"),
+                        true, true, "Scope Policy", "Any", "*", RuleDef.LOCALSUBNET_ID,
+                        strict ? Utils.T("Blocks all LAN Outbound regardless of allow rules", "Chặn cứng toàn bộ LAN chiều Ra") : Utils.T("Blocks LAN Outbound except configured allow rules", "Chặn LAN chiều Ra trừ các rule đang cấu hình cho phép"),
+                        BlockedBgColor, DisabledBgColor,
+                        new DirectionalRuleTag { Kind = "POLICY_LAN_OUT", RemoteIp = RuleDef.LOCALSUBNET_ID, Protocol = Protocol.Any }));
+                }
+                if (profile.InternetOutboundBlockPolicy != OutboundBlockScopePolicy.Default)
+                {
+                    bool strict = (profile.InternetOutboundBlockPolicy == OutboundBlockScopePolicy.BlockStrict);
+                    rawList.Add(MakeRow(
+                        strict ? Utils.T("Block Internet Outbound (Strict)", "Chặn Internet chiều Ra (Chặn hết)") : Utils.T("Block Internet Outbound (Keep Rule Exceptions)", "Chặn Internet chiều Ra (có ngoại lệ Rule)"),
+                        true, true, "Scope Policy", "Any", "*", RuleDef.NOT_LOCALSUBNET_ID,
+                        strict ? Utils.T("Blocks all Internet Outbound regardless of allow rules", "Chặn cứng toàn bộ Internet chiều Ra") : Utils.T("Blocks Internet Outbound except configured allow rules", "Chặn Internet chiều Ra trừ các rule đang cấu hình cho phép"),
+                        BlockedBgColor, DisabledBgColor,
+                        new DirectionalRuleTag { Kind = "POLICY_INET_OUT", RemoteIp = "8.8.8.8", Protocol = Protocol.Any }));
+                }
+            }
+
+            foreach (var ex in profile.AppExceptions)
+            {
+                string appName = ex.Subject.ToString();
+                string appPath = (ex.Subject is ExecutableSubject es) ? es.ExecutablePath : appName;
+
+                if (ex.Policy.PolicyType == PolicyType.HardBlock)
+                {
+                    rawList.Add(MakeRow(appName, true, !ex.Disabled, "App (In&Out)", "Any", "*", "*", appPath, BlockedBgColor, DisabledBgColor,
+                        new DirectionalRuleTag { Kind = "APP_EX", Id = ex.Id, AppPath = appPath, Protocol = Protocol.Any }));
+                }
+                else if (ex.Policy is UnrestrictedPolicy up)
+                {
+                    string ipScope = up.LocalNetworkOnly ? RuleDef.LOCALSUBNET_ID : "*";
+                    rawList.Add(MakeRow(appName, false, !ex.Disabled, "App (Unrestricted)", "Any", "*", ipScope, appPath, BlockedBgColor, DisabledBgColor,
+                        new DirectionalRuleTag { Kind = "APP_EX", Id = ex.Id, AppPath = appPath, RemoteIp = ipScope, Protocol = Protocol.Any }));
+                }
+                else if (ex.Policy is TcpUdpPolicy tp)
+                {
+                    string tcpP = (isInbound ? tp.AllowedLocalTcpListenerPorts : tp.AllowedRemoteTcpConnectPorts) ?? string.Empty;
+                    string udpP = (isInbound ? tp.AllowedLocalUdpListenerPorts : tp.AllowedRemoteUdpConnectPorts) ?? string.Empty;
+                    bool hasTcp = !string.IsNullOrWhiteSpace(tcpP);
+                    bool hasUdp = !string.IsNullOrWhiteSpace(udpP);
+                    if (!hasTcp && !hasUdp)
+                        continue;
+
+                    string protoLabel = (hasTcp && hasUdp) ? "TCP & UDP" : (hasTcp ? "TCP" : "UDP");
+                    string portLabel = (hasTcp && hasUdp && (tcpP == udpP))
+                        ? tcpP
+                        : string.Join(" | ", new[] { hasTcp ? $"TCP:{tcpP}" : "", hasUdp ? $"UDP:{udpP}" : "" }.Where(s => s.Length > 0));
+                    string ipScope = tp.LocalNetworkOnly ? RuleDef.LOCALSUBNET_ID : "*";
+                    string seedPort = hasTcp ? tcpP : udpP;
+                    int.TryParse(seedPort.Split(',', '-', ';')[0].Trim(), out int firstPort);
+
+                    rawList.Add(MakeRow(appName, false, !ex.Disabled, "App Exception", protoLabel, portLabel, ipScope, appPath, BlockedBgColor, DisabledBgColor,
+                        new DirectionalRuleTag { Kind = "APP_EX", Id = ex.Id, AppPath = appPath, RemoteIp = ipScope, Port = firstPort, Protocol = hasTcp ? Protocol.TCP : Protocol.UDP }));
+                }
+                else if (ex.Policy is RuleListPolicy rp)
+                {
+                    for (int rIdx = 0; rIdx < rp.Rules.Count; ++rIdx)
+                    {
+                        var r = rp.Rules[rIdx];
+                        bool match = isInbound ? (r.Direction == RuleDirection.In || r.Direction == RuleDirection.InOut) : (r.Direction == RuleDirection.Out || r.Direction == RuleDirection.InOut);
+                        if (!match)
+                            continue;
+
+                        string portTxt = isInbound ? (r.LocalPorts ?? "*") : (r.RemotePorts ?? r.LocalPorts ?? "*");
+                        int.TryParse(portTxt.Split(',', '-', ';')[0].Trim(), out int firstPort);
+                        string remoteIp = string.IsNullOrWhiteSpace(r.RemoteAddresses) ? "*" : r.RemoteAddresses!;
+                        rawList.Add(MakeRow(appName, r.Action == RuleAction.Block, !ex.Disabled, "App Custom", r.Protocol.ToString(), portTxt, remoteIp,
+                            string.IsNullOrWhiteSpace(r.Name) ? appPath : $"{r.Name} — {appPath}", BlockedBgColor, DisabledBgColor,
+                            new DirectionalRuleTag { Kind = "APP_RULE", Id = ex.Id, RuleIndex = rIdx, AppPath = appPath, RemoteIp = remoteIp, Port = firstPort, Protocol = r.Protocol }));
+                    }
+                }
+            }
+
+            DateTime now = DateTime.Now;
+            foreach (var sr in profile.ScheduledRules)
+            {
+                RuleDirection effDir = sr.EffectiveDirection;
+                bool match = isInbound ? (effDir == RuleDirection.In || effDir == RuleDirection.InOut) : (effDir == RuleDirection.Out || effDir == RuleDirection.InOut);
+                if (!match)
+                    continue;
+
+                var effAct = sr.GetEffectiveActionAt(now);
+                bool isBlk = (effAct ?? sr.Action) == ScheduleAction.Block;
+                string path = (sr.Subject is ExecutableSubject ses) ? ses.ExecutablePath : sr.Subject.ToString();
+                rawList.Add(MakeRow(sr.Subject.ToString(), isBlk, sr.Enabled, "Schedule", "Any", "*", "*", sr.FormatScheduleSummary(), BlockedBgColor, DisabledBgColor,
+                    new DirectionalRuleTag { Kind = "SCHEDULE", Id = sr.Id, AppPath = path, Protocol = Protocol.Any }));
+            }
+
+            if (profile.AllowLocalSubnet)
+            {
+                rawList.Add(MakeRow(RuleDef.LOCALSUBNET_ID, false, true, "Global LAN", "Any", "*", RuleDef.LOCALSUBNET_ID,
+                    Utils.T("Allow all Local Subnet traffic", "Mở toàn bộ mạng nội bộ LAN"), BlockedBgColor, DisabledBgColor,
+                    new DirectionalRuleTag { Kind = "ALLOW_SUBNET", RemoteIp = RuleDef.LOCALSUBNET_ID, Protocol = Protocol.Any }));
+            }
+
+            foreach (var lr in profile.LanRules)
+            {
+                LanRuleAction act = isInbound ? lr.InboundAction : lr.OutboundAction;
+                if (act == LanRuleAction.Default)
+                    continue;
+
+                string ports = (isInbound ? lr.InboundPorts : lr.OutboundPorts) ?? string.Empty;
+                int.TryParse(ports.Split(',', '-', ';')[0].Trim(), out int firstPort);
+                string title = string.IsNullOrWhiteSpace(ports) ? $"IP: {lr.Address}" : $"{lr.Address} :{ports}";
+                rawList.Add(MakeRow(title, act == LanRuleAction.Block, lr.Enabled, "IP / Port", lr.FormatProtocol(), string.IsNullOrWhiteSpace(ports) ? "*" : ports, lr.Address, lr.Note,
+                    BlockedBgColor, DisabledBgColor,
+                    new DirectionalRuleTag { Kind = "LAN_RULE", Id = lr.Id, RemoteIp = lr.Address, Port = firstPort, Protocol = lr.Protocol }));
+            }
+
+            var bl = ActiveConfig.Service.Blocklists;
+            bool blActive = bl.EnableBlocklists;
+            if (!string.IsNullOrWhiteSpace(bl.CustomBlockedPorts))
+            {
+                foreach (string token in bl.CustomBlockedPorts.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string p = token.Trim();
+                    if (p.Length == 0) continue;
+                    int.TryParse(p.Split('-')[0].Trim(), out int firstPort);
+                    rawList.Add(MakeRow($"Port :{p}", true, blActive, "Blocklist Port", "TCP & UDP", p, "*", Utils.T("Custom Port Blocklist (In & Out)", "Blocklist Port tùy chỉnh"),
+                        BlockedBgColor, DisabledBgColor, new DirectionalRuleTag { Kind = "CUSTOM_PORT", Token = p, Port = firstPort, Protocol = Protocol.TCP }));
+                }
+            }
+            if (bl.EnablePortBlocklist)
+            {
+                rawList.Add(MakeRow("Malware Ports DB", true, blActive, "Blocklist Port", "TCP & UDP", "(DB)", "*", Utils.T("Built-in Malware Ports list", "Danh sách cổng mã độc mặc định"),
+                    BlockedBgColor, DisabledBgColor, new DirectionalRuleTag { Kind = "MALWARE_PORTS", Protocol = Protocol.TCP }));
+            }
+            if (!string.IsNullOrWhiteSpace(bl.CustomBlockedIps))
+            {
+                foreach (string token in bl.CustomBlockedIps.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string ip = token.Trim();
+                    if (ip.Length == 0) continue;
+                    rawList.Add(MakeRow($"IP: {ip}", true, blActive, "Blocklist IP", "Any", "*", ip, Utils.T("Custom IP Blocklist (In & Out)", "Blocklist IP tùy chỉnh"),
+                        BlockedBgColor, DisabledBgColor, new DirectionalRuleTag { Kind = "CUSTOM_IP", Token = ip, RemoteIp = ip, Protocol = Protocol.Any }));
+                }
+            }
+            if (!isInbound && bl.EnableHostsBlocklist)
+            {
+                rawList.Add(MakeRow("Hosts Domain Blocklist", true, blActive, "Domain / DNS", "DNS", "53 / Hosts", "*",
+                    Utils.T("Double-click to view/edit blocked domains", "Nhấn đúp để xem/sửa danh sách tên miền bị chặn"),
+                    BlockedBgColor, DisabledBgColor, new DirectionalRuleTag { Kind = "HOSTS_DOMAIN", Port = 53, Protocol = Protocol.UDP }));
+            }
+
+            PopulateFilteredListView(lv, rawList);
+        }
+
+        private void CreateNewDirectionalRule(RuleDirection dir)
+        {
+            if (!Controller.EnsureUnlockedServer())
+                return;
+
+            using var dlg = new NewDirectionalRuleDialog(dir);
+            if (dlg.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            var confCopy = Utils.DeepClone(ActiveConfig.Service);
+            if (dlg.CreatedAppException != null)
+            {
+                confCopy.ActiveProfile.AddExceptions(new[] { dlg.CreatedAppException });
+                Controller.ApplyFirewallSettings(confCopy);
+            }
+            else if (dlg.CreatedLanRule != null)
+            {
+                confCopy.ActiveProfile.LanRules.Add(dlg.CreatedLanRule);
+                Controller.ApplyFirewallSettings(confCopy);
+            }
+            else if (!string.IsNullOrWhiteSpace(dlg.CreatedBlockedDomain))
+            {
+                string newHosts = $"0.0.0.0 {dlg.CreatedBlockedDomain}\n{HostsRawText}";
+                confCopy.Blocklists.EnableBlocklists = true;
+                confCopy.Blocklists.EnableHostsBlocklist = true;
+                confCopy.Blocklists.UserEditedHosts = true;
+                Controller.ApplyFirewallSettings(confCopy, false);
+                GlobalInstances.Controller.SetCustomHosts(newHosts);
+            }
+
+            ReloadAll();
+        }
+
+        private void ToggleDirectionalRules(ListView lv)
+        {
+            if (lv.SelectedItems.Count == 0 || !Controller.EnsureUnlockedServer())
+                return;
+
+            var confCopy = Utils.DeepClone(ActiveConfig.Service);
+            var toggledApp = new HashSet<Guid>();
+            var toggledSched = new HashSet<Guid>();
+            var toggledLan = new HashSet<Guid>();
+            bool toggledBl = false;
+
+            foreach (ListViewItem li in lv.SelectedItems)
+            {
+                if (li.Tag is not DirectionalRuleTag tag)
+                    continue;
+
+                if ((tag.Kind == "APP_EX" || tag.Kind == "APP_RULE") && toggledApp.Add(tag.Id))
+                {
+                    var ex = confCopy.ActiveProfile.AppExceptions.FirstOrDefault(a => a.Id == tag.Id);
+                    if (ex != null) ex.Disabled = !ex.Disabled;
+                }
+                else if (tag.Kind == "SCHEDULE" && toggledSched.Add(tag.Id))
+                {
+                    var sr = confCopy.ActiveProfile.ScheduledRules.FirstOrDefault(r => r.Id == tag.Id);
+                    if (sr != null) sr.Enabled = !sr.Enabled;
+                }
+                else if (tag.Kind == "LAN_RULE" && toggledLan.Add(tag.Id))
+                {
+                    var lr = confCopy.ActiveProfile.LanRules.FirstOrDefault(r => r.Id == tag.Id);
+                    if (lr != null) lr.Enabled = !lr.Enabled;
+                }
+                else if (tag.Kind == "ALLOW_SUBNET")
+                {
+                    confCopy.ActiveProfile.AllowLocalSubnet = !confCopy.ActiveProfile.AllowLocalSubnet;
+                }
+                else if (tag.Kind == "MALWARE_PORTS")
+                {
+                    confCopy.Blocklists.EnablePortBlocklist = !confCopy.Blocklists.EnablePortBlocklist;
+                }
+                else if ((tag.Kind == "CUSTOM_PORT" || tag.Kind == "CUSTOM_IP") && !toggledBl)
+                {
+                    confCopy.Blocklists.EnableBlocklists = !confCopy.Blocklists.EnableBlocklists;
+                    toggledBl = true;
+                }
+                else if (tag.Kind == "HOSTS_DOMAIN")
+                {
+                    confCopy.Blocklists.EnableHostsBlocklist = !confCopy.Blocklists.EnableHostsBlocklist;
+                }
+                else if (tag.Kind == "POLICY_LAN_IN_RDP")
+                {
+                    confCopy.ActiveProfile.BlockLanInboundKeepRdp = false;
+                }
+                else if (tag.Kind == "POLICY_INET_IN_RDP")
+                {
+                    confCopy.ActiveProfile.BlockInternetInboundKeepRdp = false;
+                }
+                else if (tag.Kind == "POLICY_LAN_OUT")
+                {
+                    confCopy.ActiveProfile.LanOutboundBlockPolicy = OutboundBlockScopePolicy.Default;
+                }
+                else if (tag.Kind == "POLICY_INET_OUT")
+                {
+                    confCopy.ActiveProfile.InternetOutboundBlockPolicy = OutboundBlockScopePolicy.Default;
+                }
+            }
+
+            Controller.ApplyFirewallSettings(confCopy);
+            ReloadAll();
+        }
+
+        private void EditDirectionalRule(ListView lv)
+        {
+            if ((lv.SelectedItems.Count != 1) || (lv.SelectedItems[0].Tag is not DirectionalRuleTag tag))
+                return;
+
+            if (!Controller.EnsureUnlockedServer())
+                return;
+
+            if (tag.Kind == "APP_EX" || tag.Kind == "APP_RULE")
+            {
+                var ex = ActiveConfig.Service.ActiveProfile.AppExceptions.FirstOrDefault(a => a.Id == tag.Id);
+                if (ex == null) return;
+
+                if (ex.Policy is RuleListPolicy)
+                {
+                    using var rf = new RuleListEditorForm(Utils.DeepClone(ex), true);
+                    if (rf.ShowDialog(this) == DialogResult.OK)
+                    {
+                        var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                        confCopy.ActiveProfile.AppExceptions.RemoveAll(a => a.Id == ex.Id);
+                        confCopy.ActiveProfile.AddExceptions(new[] { rf.EditedException });
+                        Controller.ApplyFirewallSettings(confCopy);
+                        ReloadAll();
+                    }
+                }
+                else
+                {
+                    using var f = new ApplicationExceptionForm(Utils.DeepClone(ex), true);
+                    if (f.ShowDialog(this) == DialogResult.OK)
+                    {
+                        var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                        confCopy.ActiveProfile.AppExceptions.RemoveAll(a => a.Id == ex.Id);
+                        confCopy.ActiveProfile.AddExceptions(f.ExceptionSettings);
+                        Controller.ApplyFirewallSettings(confCopy);
+                        ReloadAll();
+                    }
+                }
+            }
+            else if (tag.Kind == "SCHEDULE")
+            {
+                var sr = ActiveConfig.Service.ActiveProfile.ScheduledRules.FirstOrDefault(r => r.Id == tag.Id);
+                if (sr == null) return;
+                using var sf = new ScheduleRuleForm(sr, true);
+                if (sf.ShowDialog(this) == DialogResult.OK)
+                {
+                    var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                    int idx = confCopy.ActiveProfile.ScheduledRules.FindIndex(r => r.Id == sr.Id);
+                    if (idx >= 0) confCopy.ActiveProfile.ScheduledRules[idx] = sf.Rule;
+                    Controller.ApplyFirewallSettings(confCopy);
+                    ReloadAll();
+                }
+            }
+            else if (tag.Kind == "LAN_RULE")
+            {
+                var lr = ActiveConfig.Service.ActiveProfile.LanRules.FirstOrDefault(r => r.Id == tag.Id);
+                if (lr == null) return;
+                using var dlg = new LanRuleForm(Utils.DeepClone(lr));
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    var confCopy = Utils.DeepClone(ActiveConfig.Service);
+                    int idx = confCopy.ActiveProfile.LanRules.FindIndex(r => r.Id == lr.Id);
+                    if (idx >= 0) confCopy.ActiveProfile.LanRules[idx] = dlg.Rule;
+                    Controller.ApplyFirewallSettings(confCopy);
+                    ReloadAll();
+                }
+            }
+            else if (tag.Kind == "HOSTS_DOMAIN")
+            {
+                SelectNavNode(NAV_DOMAINS);
+            }
+            else if (tag.Kind == "MALWARE_PORTS")
+            {
+                ToggleMalwarePorts();
+            }
+            else if (tag.Kind == "CUSTOM_PORT" || tag.Kind == "CUSTOM_IP")
+            {
+                Controller.ShowBlocklistEditor();
+                ReloadAll();
+            }
+        }
+
+        private void DeleteDirectionalRules(ListView lv, RuleDirection dir)
+        {
+            if (lv.SelectedItems.Count == 0 || !Controller.EnsureUnlockedServer())
+                return;
+
+            bool isIn = (dir == RuleDirection.In);
+            var confCopy = Utils.DeepClone(ActiveConfig.Service);
+            var portsToRemove = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var ipsToRemove = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var appRuleRemovals = new Dictionary<Guid, List<int>>();
+
+            foreach (ListViewItem li in lv.SelectedItems)
+            {
+                if (li.Tag is not DirectionalRuleTag tag)
+                    continue;
+
+                if (tag.Kind == "LAN_RULE")
+                {
+                    var lr = confCopy.ActiveProfile.LanRules.FirstOrDefault(r => r.Id == tag.Id);
+                    if (lr != null)
+                    {
+                        if (isIn)
+                        {
+                            lr.InboundAction = LanRuleAction.Default;
+                            lr.InboundPorts = string.Empty;
+                        }
+                        else
+                        {
+                            lr.OutboundAction = LanRuleAction.Default;
+                            lr.OutboundPorts = string.Empty;
+                        }
+                        if ((lr.InboundAction == LanRuleAction.Default) && (lr.OutboundAction == LanRuleAction.Default))
+                            confCopy.ActiveProfile.LanRules.Remove(lr);
+                    }
+                }
+                else if (tag.Kind == "APP_RULE")
+                {
+                    if (!appRuleRemovals.TryGetValue(tag.Id, out var listIdx))
+                    {
+                        listIdx = new List<int>();
+                        appRuleRemovals[tag.Id] = listIdx;
+                    }
+                    listIdx.Add(tag.RuleIndex);
+                }
+                else if (tag.Kind == "APP_EX")
+                {
+                    var ex = confCopy.ActiveProfile.AppExceptions.FirstOrDefault(a => a.Id == tag.Id);
+                    if (ex == null) continue;
+                    if (ex.Policy is TcpUdpPolicy tp)
+                    {
+                        if (isIn)
+                        {
+                            tp.AllowedLocalTcpListenerPorts = string.Empty;
+                            tp.AllowedLocalUdpListenerPorts = string.Empty;
+                        }
+                        else
+                        {
+                            tp.AllowedRemoteTcpConnectPorts = string.Empty;
+                            tp.AllowedRemoteUdpConnectPorts = string.Empty;
+                        }
+                        bool anyLeft = !string.IsNullOrWhiteSpace(tp.AllowedLocalTcpListenerPorts)
+                            || !string.IsNullOrWhiteSpace(tp.AllowedLocalUdpListenerPorts)
+                            || !string.IsNullOrWhiteSpace(tp.AllowedRemoteTcpConnectPorts)
+                            || !string.IsNullOrWhiteSpace(tp.AllowedRemoteUdpConnectPorts);
+                        if (!anyLeft)
+                            confCopy.ActiveProfile.AppExceptions.Remove(ex);
+                    }
+                    else
+                    {
+                        confCopy.ActiveProfile.AppExceptions.Remove(ex);
+                    }
+                }
+                else if (tag.Kind == "SCHEDULE")
+                {
+                    var sr = confCopy.ActiveProfile.ScheduledRules.FirstOrDefault(r => r.Id == tag.Id);
+                    if (sr != null)
+                    {
+                        if (sr.EffectiveDirection == RuleDirection.InOut)
+                            sr.Direction = isIn ? RuleDirection.Out : RuleDirection.In;
+                        else
+                            confCopy.ActiveProfile.ScheduledRules.Remove(sr);
+                    }
+                }
+                else if (tag.Kind == "ALLOW_SUBNET")
+                {
+                    confCopy.ActiveProfile.AllowLocalSubnet = false;
+                }
+                else if (tag.Kind == "CUSTOM_PORT")
+                {
+                    portsToRemove.Add(tag.Token);
+                }
+                else if (tag.Kind == "MALWARE_PORTS")
+                {
+                    confCopy.Blocklists.EnablePortBlocklist = false;
+                }
+                else if (tag.Kind == "CUSTOM_IP")
+                {
+                    ipsToRemove.Add(tag.Token);
+                }
+                else if (tag.Kind == "HOSTS_DOMAIN")
+                {
+                    confCopy.Blocklists.EnableHostsBlocklist = false;
+                }
+                else if (tag.Kind == "POLICY_LAN_IN_RDP")
+                {
+                    confCopy.ActiveProfile.BlockLanInboundKeepRdp = false;
+                }
+                else if (tag.Kind == "POLICY_INET_IN_RDP")
+                {
+                    confCopy.ActiveProfile.BlockInternetInboundKeepRdp = false;
+                }
+                else if (tag.Kind == "POLICY_LAN_OUT")
+                {
+                    confCopy.ActiveProfile.LanOutboundBlockPolicy = OutboundBlockScopePolicy.Default;
+                }
+                else if (tag.Kind == "POLICY_INET_OUT")
+                {
+                    confCopy.ActiveProfile.InternetOutboundBlockPolicy = OutboundBlockScopePolicy.Default;
+                }
+            }
+
+            foreach (var kv in appRuleRemovals)
+            {
+                var ex = confCopy.ActiveProfile.AppExceptions.FirstOrDefault(a => a.Id == kv.Key);
+                if (ex?.Policy is RuleListPolicy rp)
+                {
+                    foreach (int idx in kv.Value.OrderByDescending(i => i).Distinct())
+                    {
+                        if ((idx >= 0) && (idx < rp.Rules.Count))
+                        {
+                            var r = rp.Rules[idx];
+                            if (r.Direction == RuleDirection.InOut)
+                                r.Direction = isIn ? RuleDirection.Out : RuleDirection.In;
+                            else
+                                rp.Rules.RemoveAt(idx);
+                        }
+                    }
+                    if (rp.Rules.Count == 0)
+                        confCopy.ActiveProfile.AppExceptions.Remove(ex);
+                }
+            }
+
+            if (portsToRemove.Count > 0)
+            {
+                var kept = confCopy.Blocklists.CustomBlockedPorts
+                    .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Where(t => !portsToRemove.Contains(t.Trim()));
+                confCopy.Blocklists.CustomBlockedPorts = string.Join(",", kept);
+            }
+            if (ipsToRemove.Count > 0)
+            {
+                var kept = confCopy.Blocklists.CustomBlockedIps
+                    .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Where(t => !ipsToRemove.Contains(t.Trim()));
+                confCopy.Blocklists.CustomBlockedIps = string.Join(",", kept);
+            }
+
+            Controller.ApplyFirewallSettings(confCopy);
+            ReloadAll();
+        }
+
+        private void TestSelectedDirectionalRule(ListView lv, bool isInbound)
+        {
+            string? app = null;
+            string? ip = null;
+            int? port = null;
+            Protocol proto = Protocol.TCP;
+
+            if ((lv.SelectedItems.Count == 1) && (lv.SelectedItems[0].Tag is DirectionalRuleTag tag))
+            {
+                app = tag.AppPath;
+                ip = tag.RemoteIp;
+                if (tag.Port > 0) port = tag.Port;
+                proto = tag.Protocol;
+            }
+
+            Controller.ShowRuleSimulator(appPath: app, ip: ip, port: port, isInbound: isInbound, protocol: proto, owner: this);
         }
 
         // =====================================================
